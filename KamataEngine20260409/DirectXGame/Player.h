@@ -20,8 +20,32 @@ public:
 		return worldTransform_.translation_;
 	}
 
+	// 指定された移動量だけプレイヤーを移動させる
+	void Move(const KamataEngine::Vector3& movement);
+
 	// プレイヤーの向きを設定
 	void SetRotationY(float rotationY);
+
+	// プレイヤーのY軸回転角度を取得
+	float GetRotationY() const { return worldTransform_.rotation_.y; }
+
+	// プレイヤーの当たり判定半径を取得
+	float GetRadius() const { return 0.5f; }
+
+	// ダメージを受ける
+	void OnDamage();
+
+	// HPを1回復する（追加）
+	void Heal();
+
+	// 現在のHPを取得
+	int GetHP() const { return hp_; }
+
+	// 無敵状態かどうか
+	bool IsInvincible() const { return invincibleTimer_ > 0; }
+
+	// プレイヤーの状態を初期化する
+	void Reset();
 
 private:
 	// プレイヤーのモデル（GameScene側で管理）
@@ -32,5 +56,17 @@ private:
 
 	// プレイヤーの移動速度
 	static constexpr float kMoveSpeed = 0.2f;
+
+	// 最大HP
+	static constexpr int kMaxHP = 5;
+
+	// 現在のHP
+	int hp_ = kMaxHP;
+
+	// ダメージ後の無敵時間（60FPS想定で約1秒）
+	static constexpr int kInvincibleTime = 60;
+
+	// 無敵時間の残りフレーム数
+	int invincibleTimer_ = 0;
 
 };

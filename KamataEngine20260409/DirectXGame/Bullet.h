@@ -16,6 +16,15 @@ public:
 	// 消滅したか
 	bool IsDead() const { return isDead_; }
 
+	// 弾の現在位置を取得
+	const KamataEngine::Vector3& GetPosition() const { return worldTransform_.translation_; }
+
+	// 弾の当たり判定半径を取得
+	float GetRadius() const { return 0.3f; }
+
+	// 弾を消滅させる
+	void SetDead() { isDead_ = true; }
+
 private:
 	// モデル
 	KamataEngine::Model* model_ = nullptr;

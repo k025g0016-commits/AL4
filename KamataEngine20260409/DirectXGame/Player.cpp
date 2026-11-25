@@ -11,6 +11,12 @@ void Player::Initialize(Model* model)
 	// ワールド変換の初期化
 	worldTransform_.Initialize();
 
+	// HPを初期化
+	hp_ = kMaxHP;
+
+	// 無敵時間を初期化
+	invincibleTimer_ = 0;
+
 	// プレイヤーの初期位置
 	worldTransform_.translation_ = {0.0f, 0.0f, 2.0f};
 
@@ -20,6 +26,12 @@ void Player::Initialize(Model* model)
 
 void Player::Update() 
 {
+	// 無敵時間を更新
+	if (invincibleTimer_ > 0)
+	{
+		--invincibleTimer_;
+	}
+
 	// キーボード入力を取得
 	Input* input = Input::GetInstance();
 
@@ -71,8 +83,66 @@ void Player::Draw(const Camera& camera)
 	}
 }
 
+void Player::Move(const Vector3& movement) 
+{
+	// プレイヤーの座標に移動量を加算
+	worldTransform_.translation_ += movement;
+}
+
 void Player::SetRotationY(float rotationY) 
 {
 	// プレイヤーのY軸回転を設定
 	worldTransform_.rotation_.y = rotationY;
+}
+
+void Player::OnDamage()
+{
+	// HPが0、または無敵時間中ならダメージを受けない
+	if (hp_ <= 0 || IsInvincible())
+	{
+		return;
+	}
+
+	// HPを1減らす
+	--hp_;
+
+	// ダメージ後の無敵時間を設定
+	invincibleTimer_ = kInvincibleTime;
+}
+
+// HPを回復する
+void Player::Heal() 
+{
+	// HPが0の場合は回復しない
+	if (hp_ <= 0)
+	{
+		return;
+	}
+
+	// 最大HPに達していなければ回復する
+	if (hp_ < kMaxHP)
+	{
+		++hp_;
+	}
+}
+
+void Player::Reset() 
+{
+	// HPを最大値に戻す
+	hp_ = kMaxHP;
+
+	// 無敵時間をリセット
+	invincibleTimer_ = 0;
+
+	// プレイヤーを初期位置に戻す
+	worldTransform_.translation_ = {0.0f, 0.0f, 0.0f};
+
+	// プレイヤーの向きを初期化
+	worldTransform_.rotation_ = {0.0f, 0.0f, 0.0f};
+
+	// ワールド行列を更新
+	worldTransform_.matWorld_ = MakeScaleMatrix(worldTransform_.scale_) * MakeRotateXMatrix(worldTransform_.rotation_.x) * MakeRotateYMatrix(worldTransform_.rotation_.y) *
+	                            MakeRotateZMatrix(worldTransform_.rotation_.z) * MakeTranslateMatrix(worldTransform_.translation_);
+
+	worldTransform_.TransferMatrix();
 }
