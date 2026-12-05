@@ -3,12 +3,28 @@
 #include <random>
 #include <numbers>
 #include <string>
+#ifdef USE_IMGUI
+#include <imgui.h>
+#endif
+#include <fstream>
 
 using namespace KamataEngine;
 using namespace KamataEngine::MathUtility;
 
-void GameScene::Initialize()
+void GameScene::Initialize() 
 {
+	// クロスボウの発射SEを読み込む
+	shotSEHandle_ = Audio::GetInstance()->LoadWave("SE/Shot.wav");
+
+	// 剣攻撃・盾投擲SEを読み込む
+	swingSEHandle_ = Audio::GetInstance()->LoadWave("SE/Swing.wav");
+
+	// 武器切り替えSEを読み込む
+	weaponSelectSEHandle_ = Audio::GetInstance()->LoadWave("SE/WeponSelect.wav");
+
+	// 敵撃破SEを読み込む
+	enemyDefeatSEHandle_ = Audio::GetInstance()->LoadWave("SE/EnemyDefeat.wav");
+
 	// カメラの初期化
 	camera_.Initialize();
 
@@ -21,24 +37,37 @@ void GameScene::Initialize()
 	// カメラ行列を更新
 	camera_.UpdateMatrix();
 
-	// 仮フィールドのモデルを読み込む
+	// フィールドのモデルを読み込む
 	fieldModel_ = Model::CreateFromOBJ("block", true);
 
-	// 仮フィールドのワールド変換を初期化
-	fieldWorldTransform_.Initialize();
+	// 床タイルを格子状に配置する
+	for (int z = 0; z < kFieldTileCountZ; ++z)
+	{
+		for (int x = 0; x < kFieldTileCountX; ++x) 
+		{
+			// 床タイルのワールド変換を取得
+			WorldTransform& transform = fieldWorldTransforms_[z][x];
 
-	// フィールドをXZ平面に広げる
-	fieldWorldTransform_.scale_ = {20.0f, 0.5f, 20.0f};
+			// ワールド変換を初期化
+			transform.Initialize();
 
-	// フィールドを原点に配置
-	fieldWorldTransform_.translation_ = {0.0f, -0.5f, 0.0f};
+			// 床タイルの大きさ
+			transform.scale_ = {10.0f, 0.5f, 10.0f};
 
-	// ワールド行列を計算
-	fieldWorldTransform_.matWorld_ = MakeScaleMatrix(fieldWorldTransform_.scale_) * MakeRotateXMatrix(fieldWorldTransform_.rotation_.x) * MakeRotateYMatrix(fieldWorldTransform_.rotation_.y) *
-	                                 MakeRotateZMatrix(fieldWorldTransform_.rotation_.z) * MakeTranslateMatrix(fieldWorldTransform_.translation_);
+			// 床タイルの回転
+			transform.rotation_ = {0.0f, 0.0f, 0.0f};
 
-	// GPUへ転送
-	fieldWorldTransform_.TransferMatrix();
+			// 原点を中心に床タイルを配置
+			transform.translation_ = {static_cast<float>(x - kFieldTileCountX / 2) * kFieldTileSizeX, -0.5f, static_cast<float>(z - kFieldTileCountZ / 2) * kFieldTileSizeZ};
+
+			// ワールド行列を計算
+			transform.matWorld_ = MakeScaleMatrix(transform.scale_) * MakeRotateXMatrix(transform.rotation_.x) * MakeRotateYMatrix(transform.rotation_.y) * MakeRotateZMatrix(transform.rotation_.z) *
+			                      MakeTranslateMatrix(transform.translation_);
+
+			// GPUへ転送
+			transform.TransferMatrix();
+		}
+	}
 
 	// プレイヤーモデルを読み込む
 	playerModel_ = Model::CreateFromOBJ("player", true);
@@ -109,6 +138,117 @@ void GameScene::Initialize()
 
 	// コロンのモデルを読み込む
 	colonModel_ = Model::CreateFromOBJ("Colon", true);
+
+	// 武器UIの背景パネルモデルを読み込む
+	weaponUIBaseModel_ = Model::CreateFromOBJ("WeaponUIBase", true);
+
+	// 武器UIの背景パネルを初期化
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		// ワールド変換を初期化
+		weaponUIBaseWorldTransforms_[i].Initialize();
+
+		// 背景パネルの大きさ
+		weaponUIBaseWorldTransforms_[i].scale_ = {1.4f, 1.4f, 1.4f};
+
+		// 背景パネルの向き
+		weaponUIBaseWorldTransforms_[i].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+	}
+
+	// 武器UIのアイコンを初期化
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		weaponUIIconWorldTransforms_[i].Initialize();
+	}
+
+	// クロスボウアイコンの大きさと向き
+	weaponUIIconWorldTransforms_[0].scale_ = {1.4f, 1.4f, 1.4f};
+
+	weaponUIIconWorldTransforms_[0].rotation_ = {0.0f, 0.0f, 0.0f};
+
+	// 剣アイコンの大きさと向き
+	weaponUIIconWorldTransforms_[1].scale_ = {1.4f, 1.4f, 1.4f};
+
+	weaponUIIconWorldTransforms_[1].rotation_ = {0.0f, 0.7853982f, 1.5707963f};
+
+	// 盾アイコンの大きさと向き
+	weaponUIIconWorldTransforms_[2].scale_ = {1.4f, 1.4f, 1.4f};
+
+	weaponUIIconWorldTransforms_[2].rotation_ = {-1.5707963f, 3.1415927f, 0.0f};
+
+	// 武器UIの選択枠モデルを読み込む
+	weaponUIFrameModel_ = Model::CreateFromOBJ("WeaponUIFrame", true);
+
+	// 武器UIの選択枠を初期化
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		weaponUIFrameWorldTransforms_[i].Initialize();
+
+		// 背景パネルと同じ大きさに設定
+		weaponUIFrameWorldTransforms_[i].scale_ = {1.4f, 1.4f, 1.4f};
+
+		// 背景パネルと同じ向きに設定
+		weaponUIFrameWorldTransforms_[i].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+	}
+
+	// 武器UIのキー番号を初期化
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		// ワールド変換を初期化
+		weaponUIKeyNumberWorldTransforms_[i].Initialize();
+
+		// キー番号の大きさ
+		weaponUIKeyNumberWorldTransforms_[i].scale_ = {0.35f, 0.35f, 0.35f};
+
+		// 既存の数字モデルと同じ向きに設定
+		weaponUIKeyNumberWorldTransforms_[i].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+	}
+
+	// スラッシュのモデルを読み込む
+	slashModel_ = Model::CreateFromOBJ("Slash", true);
+
+	// 武器の使用回数表示を初期化
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		for (int j = 0; j < kWeaponUIUsesMaxChars; ++j)
+		{
+			// ワールド変換を初期化
+			weaponUIUsesWorldTransforms_[i][j].Initialize();
+
+			// 使用回数の文字の大きさ
+			weaponUIUsesWorldTransforms_[i][j].scale_ = {0.25f, 0.25f, 0.25f};
+
+			// 既存の数字モデルと同じ向き
+			weaponUIUsesWorldTransforms_[i][j].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+		}
+	}
+
+	// 武器の回復ゲージ用モデルを読み込む
+	weaponRecoveryBarModel_ = Model::CreateFromOBJ("WeaponRecoveryBar", true);
+
+	// 武器の回復ゲージ背景用モデルを読み込む
+	weaponRecoveryBarBaseModel_ = Model::CreateFromOBJ("WeaponRecoveryBarBase", true);
+
+	// 武器ごとの回復ゲージを初期化
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		// 回復ゲージの初期化
+		weaponRecoveryBarWorldTransforms_[i].Initialize();
+
+		weaponRecoveryBarWorldTransforms_[i].scale_ = {1.1f, 0.3f, 0.3f};
+
+		weaponRecoveryBarWorldTransforms_[i].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+
+		// 回復ゲージ背景の初期化
+		weaponRecoveryBarBaseWorldTransforms_[i].Initialize();
+
+		weaponRecoveryBarBaseWorldTransforms_[i].scale_ = {1.1f, 0.3f, 0.3f};
+
+		weaponRecoveryBarBaseWorldTransforms_[i].rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+	}
+
+	// 武器UIの初期位置を設定
+	UpdateWeaponUI();
 
 	// KILLSの文字モデルのワールド変換を初期化
 	killsWordWorldTransform_.Initialize();
@@ -216,7 +356,7 @@ void GameScene::Initialize()
 	gameOverWorldTransform_.scale_ = {1.0f, 1.0f, 1.0f};
 
 	// Lifeモデルと同じ回転角度を設定
-	gameOverWorldTransform_.rotation_.x = 4.7123890f; // 270度
+	gameOverWorldTransform_.rotation_.x = 5.1487213f; // 270度
 	gameOverWorldTransform_.rotation_.y = 3.1415927f; // 180度
 	gameOverWorldTransform_.rotation_.z = 0.0f;       // 0度
 
@@ -230,9 +370,91 @@ void GameScene::Initialize()
 	retryWorldTransform_.scale_ = {0.59f, 0.59f, 0.59f};
 
 	// GameOverWordと同じ向きにする
-	retryWorldTransform_.rotation_.x = 4.7123890f;
+	retryWorldTransform_.rotation_.x = 5.1487213f;
 	retryWorldTransform_.rotation_.y = 3.1415927f;
 	retryWorldTransform_.rotation_.z = 0.0f;
+
+	// 最終スコアの文字モデルを読み込む
+	finalScoreWordModel_ = Model::CreateFromOBJ("Final_SCORE_Word", true);
+
+	// 最終スコアの文字のワールド変換を初期化
+	finalScoreWordWorldTransform_.Initialize();
+
+	// 最終スコアの文字の大きさ
+	finalScoreWordWorldTransform_.scale_ = {1.0f, 1.0f, 1.0f};
+
+	// ゲームオーバーの文字と同じ向きに設定
+	finalScoreWordWorldTransform_.rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+
+	// 最終スコアの数字のワールド変換を初期化
+	for (int i = 0; i < kFinalScoreDigits; ++i)
+	{
+		finalScoreNumberWorldTransforms_[i].Initialize();
+
+		// 数字の大きさ
+		finalScoreNumberWorldTransforms_[i].scale_ = {1.0f, 1.0f, 1.0f};
+
+		// 背景と平行になるように回転
+		finalScoreNumberWorldTransforms_[i].rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+	}
+
+	// ハイスコアの文字モデルを読み込む
+	highScoreWordModel_ = Model::CreateFromOBJ("HIGH_SCORE_Word", true);
+
+	// ハイスコアの文字のワールド変換を初期化
+	highScoreWordWorldTransform_.Initialize();
+
+	// ハイスコアの文字の大きさ
+	highScoreWordWorldTransform_.scale_ = {0.65f, 0.65f, 0.65f};
+
+	// 背景と平行になるように回転
+	highScoreWordWorldTransform_.rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+
+	// ハイスコアの数字のワールド変換を初期化
+	for (int i = 0; i < kHighScoreDigits; ++i) 
+	{
+		highScoreNumberWorldTransforms_[i].Initialize();
+
+		highScoreNumberWorldTransforms_[i].scale_ = {0.55f, 0.55f, 0.55f};
+
+		highScoreNumberWorldTransforms_[i].rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+	}
+
+	// NEW RECORDの文字モデルを読み込む
+	newRecordModel_ = Model::CreateFromOBJ("NEW_Record_Word", true);
+
+	// ワールド変換を初期化
+	newRecordWorldTransform_.Initialize();
+
+	// 文字の大きさ
+	newRecordWorldTransform_.scale_ = {0.5f, 0.5f, 0.5f};
+
+	// 背景と平行になるように回転
+	newRecordWorldTransform_.rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+
+	// タイトルに戻るための操作案内モデルを読み込む
+	backTitleWordModel_ = Model::CreateFromOBJ("BackTitleWord", true);
+
+	// ワールド変換を初期化
+	backTitleWordWorldTransform_.Initialize();
+
+	// 文字の大きさ
+	backTitleWordWorldTransform_.scale_ = {0.5f, 0.5f, 0.5f};
+
+	// 背景と平行になるように回転
+	backTitleWordWorldTransform_.rotation_ = {5.1487213f, 3.1415927f, 0.0f};
+
+	// ゲームオーバー画面の背景モデルを読み込む
+	gameOverBackgroundModel_ = Model::CreateFromOBJ("GameOverBackground", true);
+
+	// 背景のワールド変換を初期化
+	gameOverBackgroundWorldTransform_.Initialize();
+
+	// 背景の大きさ
+	gameOverBackgroundWorldTransform_.scale_ = {0.8f, 0.8f, 0.8f};
+
+	// 背景の向き
+	gameOverBackgroundWorldTransform_.rotation_ = {5.1487213f, 3.1415927f, 0.0f};
 
 	// 矢のモデルを読み込む
 	bulletModel_ = Model::CreateFromOBJ("ArrowBullet", true);
@@ -258,23 +480,17 @@ void GameScene::Initialize()
 	// ボスのモデルを読み込む
 	bossEnemyModel_ = Model::CreateFromOBJ("Boss", true);
 
-	// 敵の初期位置
-	const Vector3 enemyPositions[] = 
-	{
-	    {5.0f,  0.0f, 5.0f },
-        {-5.0f, 0.0f, 5.0f },
-        {0.0f,  0.0f, -5.0f}
-    };
+	// 高速・突進型の敵のモデルを読み込む
+	shieldEnemyModel_ = Model::CreateFromOBJ("ShieldEnemy", true);
 
-	// 敵を3体生成
-	for (const Vector3& position : enemyPositions)
-	{
+	// 魔法型の敵のモデルを読み込む
+	magicEnemyModel_ = Model::CreateFromOBJ("MagicEnemy", true);
 
-		Enemy* enemy = new Enemy();
-		enemy->Initialize(enemyModel_, position);
+	// 魔法型の敵が装備する杖のモデルを読み込む
+	magicLodModel_ = Model::CreateFromOBJ("MagicLod", true);
 
-		enemies_.push_back(enemy);
-	}
+	// 魔法弾のモデルを読み込む
+	magicBallModel_ = Model::CreateFromOBJ("MagicBall", true);
 
 	// 通常型の敵の出現タイマーをリセット
 	enemySpawnTimer_ = 0;
@@ -282,29 +498,55 @@ void GameScene::Initialize()
 	// 遠距離型の敵の出現タイマーをリセット
 	arrowEnemySpawnTimer_ = 0;
 
-	// ボスの仮配置（動作確認用）
-	BossEnemy* bossEnemy = new BossEnemy();
+	// 高速・突進型の敵の出現タイマーを初期化
+	shieldEnemySpawnTimer_ = 0;
 
-	bossEnemy->Initialize(bossEnemyModel_, crossbowModel_, {0.0f, 0.0f, 10.0f});
+	// ボスの出現タイマーを初期化
+	bossEnemySpawnTimer_ = 0;
 
-	bossEnemies_.push_back(bossEnemy);
+	// 魔法型の敵の出現タイマーを初期化
+	magicEnemySpawnTimer_ = 0;
+
+	// 各武器の使用回数を初期化
+	crossbowUses_ = kCrossbowMaxUses;
+	swordUses_ = kSwordMaxUses;
+	shieldUses_ = kShieldMaxUses;
+
+	// 各武器の回復タイマーを初期化
+	crossbowRecoveryTimer_ = 0;
+	swordRecoveryTimer_ = 0;
+	shieldRecoveryTimer_ = 0;
+
+	// ファイルからハイスコアを読み込む
+	LoadHighScore();
+
+	// ハイスコア更新フラグを初期化
+	isNewRecord_ = false;
 
 }
 
 void GameScene::Update() 
 {
 	// ゲームオーバー中の処理
-	if (player_->GetHP() <= 0)
+	if (player_->GetHP() <= 0) 
 	{
-		// Rキーを押したらリトライ
-		if (Input::GetInstance()->TriggerKey(DIK_R))
+		// Tキーを押したらタイトル画面への帰還を要求
+		if (Input::GetInstance()->TriggerKey(DIK_T)) 
 		{
-			Retry();
+			isBackToTitleRequested_ = true;
+		}
+		// Rキーを押したらリトライを要求
+		else if (Input::GetInstance()->TriggerKey(DIK_R)) 
+		{
+			isRetryRequested_ = true;
 		}
 
 		// ゲームオーバー中は通常の更新を行わない
 		return;
 	}
+
+	// 更新前の撃破数を記録
+	const int previousKillCount = killCount_;
 
 	// 生存時間の計測
 	++survivalFrameCount_;
@@ -325,8 +567,11 @@ void GameScene::Update()
 		score_ += bonusScore;
 	}
 
+	// 切り替え前の武器を記録
+	const WeaponType previousWeapon = currentWeapon_;
+
 	// 数字キーで武器を切り替える
-	if (Input::GetInstance()->TriggerKey(DIK_1)) 
+	if (Input::GetInstance()->TriggerKey(DIK_1))
 	{
 		// クロスボウ
 		currentWeapon_ = WeaponType::kCrossbow;
@@ -342,8 +587,57 @@ void GameScene::Update()
 		currentWeapon_ = WeaponType::kShield;
 	}
 
+	// 非装備中の武器の使用回数を回復
+	UpdateWeaponRecovery();
+
+	// マウスホイールのスクロール量を取得
+	const int32_t wheel = Input::GetInstance()->GetWheel();
+
+	// ホイール下：次の武器に切り替え
+	if (wheel < 0) 
+	{
+		switch (currentWeapon_)
+		{
+		case WeaponType::kCrossbow:
+			currentWeapon_ = WeaponType::kSword;
+			break;
+
+		case WeaponType::kSword:
+			currentWeapon_ = WeaponType::kShield;
+			break;
+
+		case WeaponType::kShield:
+			currentWeapon_ = WeaponType::kCrossbow;
+			break;
+		}
+	}
+	// ホイール上：前の武器に切り替え
+	else if (wheel > 0)
+	{
+		switch (currentWeapon_)
+		{
+		case WeaponType::kCrossbow:
+			currentWeapon_ = WeaponType::kShield;
+			break;
+
+		case WeaponType::kSword:
+			currentWeapon_ = WeaponType::kCrossbow;
+			break;
+
+		        case WeaponType::kShield:
+			currentWeapon_ = WeaponType::kSword;
+			break;
+		}
+	}
+
+	// 武器が切り替わった場合のみSEを再生
+	if (previousWeapon != currentWeapon_)
+	{
+		Audio::GetInstance()->PlayWave(weaponSelectSEHandle_, false, 0.5f);
+	}
+
 	// クロスボウの発射クールタイムを更新
-	if (crossbowShotTimer_ > 0) 
+	if (crossbowShotTimer_ > 0)
 	{
 		--crossbowShotTimer_;
 	}
@@ -370,17 +664,30 @@ void GameScene::Update()
 		player_->SetRotationY(swordBaseAngle);
 	}
 
-	// 剣を選択しているとき、左クリックで攻撃開始
-	if (currentWeapon_ == WeaponType::kSword && Input::GetInstance()->IsTriggerMouse(0) && !isSwordAttacking_)
+	// 剣を選択中、使用回数が残っていれば攻撃開始
+	if (currentWeapon_ == WeaponType::kSword && Input::GetInstance()->IsTriggerMouse(0) && !isSwordAttacking_ && swordUses_ > 0)
 	{
 		isSwordAttacking_ = true;
 		swordAttackTimer_ = 0;
+
+		// 剣の使用回数を1消費
+		--swordUses_;
+
+		// 剣攻撃SEを再生
+		Audio::GetInstance()->PlayWave(swingSEHandle_, false, 0.6f);
 
 		// 攻撃開始時の踏み込み方向を記録
 		swordStepDirection_ = {std::sin(swordBaseAngle), 0.0f, std::cos(swordBaseAngle)};
 
 		// 踏み込み経過時間をリセット
 		swordStepTimer_ = 0;
+
+		// 新しい剣攻撃を開始するので被弾フラグをリセット
+		for (BossEnemy* bossEnemy : bossEnemies_)
+		{
+			bossEnemy->SetHitBySword(false);
+		}
+
 	}
 
 	// 剣の攻撃アニメーション
@@ -421,31 +728,45 @@ void GameScene::Update()
 	swordWorldTransform_.rotation_.y = swordBaseAngle + swordAttackAngle;
 
 	// 剣の踏み込み処理
-	if (isSwordAttacking_ && swordStepTimer_ < kSwordStepDuration) 
+	// 剣の前進による無敵状態を一度解除
+	player_->SetSwordStepInvincible(false);
+
+	// 剣の前進処理
+	if (currentWeapon_ == WeaponType::kSword && isSwordAttacking_ && swordStepTimer_ < kSwordStepDuration) 
 	{
-		// 移動前の経過割合
+		// 前進中は無敵状態にする
+		player_->SetSwordStepInvincible(true);
+
 		const float previousT = static_cast<float>(swordStepTimer_) / static_cast<float>(kSwordStepDuration);
 
-		// 踏み込み経過時間を進める
 		++swordStepTimer_;
 
-		// 移動後の経過割合
 		const float currentT = static_cast<float>(swordStepTimer_) / static_cast<float>(kSwordStepDuration);
 
-		// イーズアウトによって徐々に減速させる
 		const float previousEase = 1.0f - (1.0f - previousT) * (1.0f - previousT);
 
 		const float currentEase = 1.0f - (1.0f - currentT) * (1.0f - currentT);
 
-		// 今回のフレームで移動する距離
 		const float stepDistance = kSwordStepDistance * (currentEase - previousEase);
 
-		// 踏み込み方向へプレイヤーを移動させる
+		// 踏み込み前の位置を記録
+		const Vector3 stepStartPosition = player_->GetPosition();
+
+		// プレイヤーを前進させる
 		player_->Move(swordStepDirection_ * stepDistance);
+
+		// 踏み込み後の位置を記録
+		const Vector3 stepEndPosition = player_->GetPosition();
+
+		// 踏み込み攻撃の当たり判定
+		CheckSwordStepCollision(stepStartPosition, stepEndPosition);
 	}
 
 	// プレイヤーの更新
 	player_->Update();
+
+	// プレイヤーの位置に応じて床を再配置
+	UpdateFieldTiles();
 
 	// すべての回復アイテムを更新
 	for (HealItem* healItem : healItems_)
@@ -576,6 +897,9 @@ void GameScene::Update()
 	// 盾を装備しているときの位置
 	const Vector3 equippedPosition = {player_->GetPosition().x + shieldX, player_->GetPosition().y, player_->GetPosition().z + shieldZ};
 
+	// 今回のフレームで盾が移動する状態を記録
+	const ShieldState shieldMovementState = shieldState_;
+
 	// 盾の状態ごとに処理を切り替える
 	switch (shieldState_) 
 	{
@@ -589,8 +913,8 @@ void GameScene::Update()
 		shieldWorldTransform_.rotation_.y = shieldAngle;
 		shieldWorldTransform_.rotation_.z = 0.0f;
 
-		// 盾を選択しているときだけ投げられる
-		if (currentWeapon_ == WeaponType::kShield && input->IsTriggerMouse(0))
+	    // 盾を選択中、使用回数が残っていれば投げられる
+		if (currentWeapon_ == WeaponType::kShield && input->IsTriggerMouse(0) && shieldUses_ > 0)
 		{
 			// マウス方向を取得
 			Vector3 throwDirection = {directionX, 0.0f, directionZ};
@@ -608,6 +932,18 @@ void GameScene::Update()
 
 				// 飛行状態に変更
 				shieldState_ = ShieldState::kFlying;
+
+				// 盾の使用回数を1消費
+				--shieldUses_;
+
+				// 盾投擲SEを再生
+				Audio::GetInstance()->PlayWave(swingSEHandle_, false, 0.6f);
+
+				// 新しい盾攻撃を開始するので被弾状態をリセット
+				for (BossEnemy* bossEnemy : bossEnemies_)
+				{
+					bossEnemy->ResetShieldHitFlags();
+				}
 			}
 		}
 
@@ -759,6 +1095,135 @@ void GameScene::Update()
 				arrowEnemy->SetDead();
 
 				// 盾は消滅させず、そのまま飛び続ける
+			}
+		}
+
+		// すべてのボスとの当たり判定
+		for (BossEnemy* bossEnemy : bossEnemies_) 
+		{
+			// 倒されたボスは判定しない
+			if (bossEnemy->IsDead())
+			{
+				continue;
+			}
+
+			// 往路と復路を判定
+			const bool isFlying = shieldMovementState == ShieldState::kFlying;
+
+			const bool isReturning = shieldMovementState == ShieldState::kReturning;
+
+			// 移動していない場合は判定しない
+			if (!isFlying && !isReturning)
+			{
+				continue;
+			}
+
+			// 往路で既に被弾している場合
+			if (isFlying && bossEnemy->IsHitByShieldFlying()) 
+			{
+				continue;
+			}
+
+			// 復路で既に被弾している場合
+			if (isReturning && bossEnemy->IsHitByShieldReturning()) 
+			{
+				continue;
+			}
+
+			// ボスの位置を取得
+			const Vector3& bossPosition = bossEnemy->GetPosition();
+
+			// XZ平面上の距離を計算
+			const float distanceX = shieldPosition.x - bossPosition.x;
+
+			const float distanceZ = shieldPosition.z - bossPosition.z;
+
+			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+			// 盾とボスの当たり判定半径の合計
+			const float radius = kShieldAttackRadius + bossEnemy->GetRadius();
+
+			// 円同士が重なっていたら命中
+			if (distanceSquared <= radius * radius)
+			{
+				// 往路の被弾状態を記録
+				if (isFlying) 
+				{
+					bossEnemy->SetHitByShieldFlying(true);
+				}
+
+				// 復路の被弾状態を記録
+				if (isReturning)
+				{
+					bossEnemy->SetHitByShieldReturning(true);
+				}
+
+				// ボスにダメージを与える
+				bossEnemy->OnDamage(kShieldDamage);
+
+				// ボスを倒した場合
+				if (bossEnemy->IsDead()) 
+				{
+					SpawnDeathParticles(bossEnemy->GetPosition());
+				}
+			}
+		}
+
+		// 盾と高速・突進型の敵との当たり判定
+		for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+		{
+			// 倒された敵は判定しない
+			if (shieldEnemy->IsDead())
+			{
+				continue;
+			}
+
+			// 敵の位置を取得
+			const Vector3& enemyPosition = shieldEnemy->GetPosition();
+
+			// XZ平面上の距離を計算
+			const float distanceX = shieldPosition.x - enemyPosition.x;
+
+			const float distanceZ = shieldPosition.z - enemyPosition.z;
+
+			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+			// 当たり判定半径の合計
+			const float radius = kShieldAttackRadius + shieldEnemy->GetRadius();
+
+			// 盾が敵に命中した場合
+			if (distanceSquared <= radius * radius)
+			{
+				// 敵撃破パーティクルを生成
+				SpawnDeathParticles(shieldEnemy->GetPosition());
+
+				// 敵を倒す
+				shieldEnemy->SetDead();
+			}
+		}
+
+		// 盾と魔法型の敵の当たり判定
+		for (MagicEnemy* magicEnemy : magicEnemies_)
+		{
+			if (magicEnemy->IsDead())
+			{
+				continue;
+			}
+
+			const Vector3& enemyPosition = magicEnemy->GetPosition();
+
+			const float distanceX = shieldPosition.x - enemyPosition.x;
+
+			const float distanceZ = shieldPosition.z - enemyPosition.z;
+
+			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+			const float radius = kShieldAttackRadius + magicEnemy->GetRadius();
+
+			if (distanceSquared <= radius * radius)
+			{
+				SpawnDeathParticles(magicEnemy->GetPosition());
+				magicEnemy->SetDead();
 			}
 		}
 	}
@@ -1050,10 +1515,187 @@ void GameScene::Update()
 		arrowEnemies_.push_back(arrowEnemy);
 	}
 
+	// 高速・突進型の敵の難易度を求める
+	const int shieldEnemyDifficultyLevel = survivalSeconds / kShieldEnemyDifficultyInterval;
+
+	// 現在の出現間隔を求める
+	int currentShieldEnemySpawnInterval = kShieldEnemySpawnInterval - shieldEnemyDifficultyLevel * kShieldEnemySpawnIntervalReduction;
+
+	// 出現間隔が短くなりすぎないようにする
+	if (currentShieldEnemySpawnInterval < kShieldEnemyMinSpawnInterval)
+	{
+		currentShieldEnemySpawnInterval = kShieldEnemyMinSpawnInterval;
+	}
+
+	// 出現タイマーを進める
+	++shieldEnemySpawnTimer_;
+
+	// 一定時間ごとに高速・突進型の敵を生成
+	if (shieldEnemySpawnTimer_ >= currentShieldEnemySpawnInterval)
+	{
+		// 出現タイマーをリセット
+		shieldEnemySpawnTimer_ = 0;
+
+		// 乱数生成器
+		static std::random_device randomDevice;
+		static std::mt19937 randomEngine(randomDevice());
+
+		// 出現する方向をランダムに決定
+		std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * std::numbers::pi_v<float>);
+
+		const float angle = angleDistribution(randomEngine);
+
+		// プレイヤーの周囲に出現させる
+		Vector3 spawnPosition = {playerPosition.x + std::cos(angle) * kEnemySpawnDistance, 0.0f, playerPosition.z + std::sin(angle) * kEnemySpawnDistance};
+
+		// 高速・突進型の敵を生成
+		ShieldEnemy* shieldEnemy = new ShieldEnemy();
+
+		shieldEnemy->Initialize(shieldEnemyModel_, spawnPosition);
+
+		shieldEnemies_.push_back(shieldEnemy);
+	}
+
+	// 魔法型の敵の難易度レベルを求める
+	const int magicEnemyDifficultyLevel = survivalSeconds / kMagicEnemyDifficultyInterval;
+
+	// 現在の出現間隔を求める
+	int currentMagicEnemySpawnInterval = kMagicEnemySpawnInterval - magicEnemyDifficultyLevel * kMagicEnemySpawnIntervalReduction;
+
+	// 最短出現間隔を下回らないようにする
+	if (currentMagicEnemySpawnInterval < kMagicEnemyMinSpawnInterval)
+	{
+		currentMagicEnemySpawnInterval = kMagicEnemyMinSpawnInterval;
+	}
+
+	// 出現タイマーを進める
+	++magicEnemySpawnTimer_;
+
+	// 出現間隔に達した場合
+	if (magicEnemySpawnTimer_ >= currentMagicEnemySpawnInterval)
+	{
+		// 出現タイマーをリセット
+		magicEnemySpawnTimer_ = 0;
+
+		// 乱数生成器
+		static std::random_device randomDevice;
+		static std::mt19937 randomEngine(randomDevice());
+
+		// 出現角度をランダムに決める
+		std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * std::numbers::pi_v<float>);
+
+		const float angle = angleDistribution(randomEngine);
+
+		// プレイヤーの周囲に出現位置を設定
+		Vector3 spawnPosition =
+		{
+		    playerPosition.x + std::cos(angle) * kEnemySpawnDistance,
+
+		    0.0f,
+
+		    playerPosition.z + std::sin(angle) * kEnemySpawnDistance};
+
+		// 魔法型の敵を生成
+		MagicEnemy* magicEnemy = new MagicEnemy();
+
+		// 魔法型の敵を初期化
+		magicEnemy->Initialize(magicEnemyModel_, magicLodModel_, spawnPosition);
+
+		// リストに追加
+		magicEnemies_.push_back(magicEnemy);
+	}
+
+	// ボスの出現タイマーを更新
+	++bossEnemySpawnTimer_;
+
+	// 一定時間が経過したらボスを出現させる
+	if (bossEnemySpawnTimer_ >= kBossEnemySpawnInterval) 
+	{
+		// 出現タイマーをリセット
+		bossEnemySpawnTimer_ = 0;
+
+		// 乱数生成器
+		static std::random_device randomDevice;
+		static std::mt19937 randomEngine(randomDevice());
+
+		// 出現方向をランダムに決定
+		std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * std::numbers::pi_v<float>);
+
+		const float angle = angleDistribution(randomEngine);
+
+		// ボスの出現位置を計算
+		Vector3 spawnPosition = 
+		{
+		    playerPosition.x + std::cos(angle) * kBossEnemySpawnDistance,
+
+		    0.0f,
+
+		    playerPosition.z + std::sin(angle) * kBossEnemySpawnDistance};
+
+		// ボスを生成
+		BossEnemy* bossEnemy = new BossEnemy();
+
+		bossEnemy->Initialize(bossEnemyModel_, crossbowModel_, spawnPosition);
+
+		// ボスのリストに追加
+		bossEnemies_.push_back(bossEnemy);
+	}
+
 	// すべての敵を更新
 	for (Enemy* enemy : enemies_)
 	{
 		enemy->Update(player_->GetPosition());
+	}
+
+	// 高速・突進型の敵を更新
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+	{
+		shieldEnemy->Update(player_->GetPosition());
+	}
+
+	// 魔法型の敵を更新
+	for (MagicEnemy* magicEnemy : magicEnemies_) 
+	{
+		magicEnemy->Update(player_->GetPosition());
+
+		// 魔法弾を発射できる場合
+		if (magicEnemy->CanShoot()) 
+		{
+			// 魔法型の敵の位置を取得
+			const Vector3 shootPosition = magicEnemy->GetPosition();
+
+			// 発射数
+			constexpr int kMagicShotCount = 4;
+
+			// 弾の角度間隔（90度）
+			constexpr float kMagicSpreadAngle = std::numbers::pi_v<float> / 2.0f;
+
+			// 十字方向と斜め十字方向を切り替える
+			const float baseAngle = magicEnemy->IsDiagonalAttack() ? std::numbers::pi_v<float> / 4.0f : 0.0f;
+
+			// 4方向に魔法弾を発射
+			for (int i = 0; i < kMagicShotCount; ++i) 
+			{
+				// 発射角度を求める
+				const float shotAngle = baseAngle + static_cast<float>(i) * kMagicSpreadAngle;
+
+				// 発射方向を求める
+				Vector3 shotDirection = {std::sin(shotAngle), 0.0f, std::cos(shotAngle)};
+
+				// 魔法弾を生成
+				MagicBall* magicBall = new MagicBall();
+
+				// 魔法弾を初期化
+				magicBall->Initialize(magicBallModel_, shootPosition, shotDirection);
+
+				// 魔法弾のリストに追加
+				magicBalls_.push_back(magicBall);
+			}
+
+			// 攻撃タイマーをリセット
+			// 次回の攻撃方向に切り替える
+			magicEnemy->ResetAttackTimer();
+		}
 	}
 
 	// ボスの更新
@@ -1152,6 +1794,46 @@ void GameScene::Update()
 		enemyArrow->Update();
 	}
 
+	// 魔法弾を更新
+	for (MagicBall* magicBall : magicBalls_)
+	{
+		magicBall->Update();
+	}
+
+	// 魔法弾とプレイヤーの当たり判定
+	for (MagicBall* magicBall : magicBalls_)
+	{
+		// 消滅した魔法弾は判定しない
+		if (magicBall->IsDead())
+		{
+			continue;
+		}
+
+		// 魔法弾の位置を取得
+		const Vector3& magicBallPosition = magicBall->GetPosition();
+
+		// XZ平面上の距離を計算
+		const float distanceX = playerPosition.x - magicBallPosition.x;
+
+		const float distanceZ = playerPosition.z - magicBallPosition.z;
+
+		// 距離の2乗を計算
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		// 当たり判定半径の合計
+		const float radius = player_->GetRadius() + magicBall->GetRadius();
+
+		// 円同士が重なっていたら命中
+		if (distanceSquared <= radius * radius)
+		{
+			// プレイヤーにダメージを与える
+			player_->OnDamage();
+
+			// 命中した魔法弾を消滅させる
+			magicBall->SetDead();
+		}
+	}
+
 	// 敵の矢とプレイヤーの当たり判定
 	for (EnemyArrow* enemyArrow : enemyArrows_) 
 	{
@@ -1186,7 +1868,7 @@ void GameScene::Update()
 
 	// 消滅した敵の矢を解放
 	enemyArrows_.remove_if([](EnemyArrow* enemyArrow) 
-		{
+	{
 		if (enemyArrow->IsDead())
 		{
 			delete enemyArrow;
@@ -1195,6 +1877,20 @@ void GameScene::Update()
 
 		return false;
 	});
+
+	// 消滅した魔法弾を削除
+	for (auto it = magicBalls_.begin(); it != magicBalls_.end();)
+	{
+		if ((*it)->IsDead())
+		{
+			delete *it;
+			it = magicBalls_.erase(it);
+		} 
+		else
+		{
+			++it;
+		}
+	}
 
 	// プレイヤーの接触フラグをリセット
 	isPlayerColliding_ = false;
@@ -1268,8 +1964,79 @@ void GameScene::Update()
 		}
 	}
 
-	// クロスボウ選択中、クールタイムが終了していれば連射可能
-	if (currentWeapon_ == WeaponType::kCrossbow && input->IsPressMouse(0) && crossbowShotTimer_ == 0)
+	// プレイヤーと高速・突進型の敵との当たり判定
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+	{
+		// 倒された敵は判定しない
+		if (shieldEnemy->IsDead()) 
+		{
+			continue;
+		}
+
+		// 敵の現在位置を取得
+		const Vector3& enemyPosition = shieldEnemy->GetPosition();
+
+		// XZ平面上の距離を計算
+		const float distanceX = playerPosition.x - enemyPosition.x;
+
+		const float distanceZ = playerPosition.z - enemyPosition.z;
+
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		// プレイヤーと敵の当たり判定半径の合計
+		const float radius = player_->GetRadius() + shieldEnemy->GetRadius();
+
+		// 円同士が重なっていたら接触
+		if (distanceSquared <= radius * radius)
+		{
+			// 接触状態を記録
+			isPlayerColliding_ = true;
+
+			// プレイヤーにダメージを与える
+			player_->OnDamage();
+
+			break;
+		}
+	}
+
+	// 魔法型の敵とプレイヤーの当たり判定
+	for (MagicEnemy* magicEnemy : magicEnemies_)
+	{
+		// 撃破済みの敵は判定しない
+		if (magicEnemy->IsDead())
+		{
+			continue;
+		}
+
+		// 魔法型の敵の位置を取得
+		const Vector3& enemyPosition = magicEnemy->GetPosition();
+
+		// XZ平面上の距離を計算
+		const float distanceX = playerPosition.x - enemyPosition.x;
+
+		const float distanceZ = playerPosition.z - enemyPosition.z;
+
+		// 距離の2乗を計算
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		// 当たり判定半径の合計
+		const float radius = player_->GetRadius() + magicEnemy->GetRadius();
+
+		// 接触している場合
+		if (distanceSquared <= radius * radius)
+		{
+			// 接触フラグを立てる
+			isPlayerColliding_ = true;
+
+			// プレイヤーにダメージを与える
+			player_->OnDamage();
+
+			break;
+		}
+	}
+
+	// クロスボウ選択中、使用回数が残っていてクールタイムが終了していれば連射可能
+	if (currentWeapon_ == WeaponType::kCrossbow && input->IsPressMouse(0) && crossbowShotTimer_ == 0 && crossbowUses_ > 0)
 	{
 		// マウス方向のベクトルを作成
 		Vector3 bulletDirection = {directionX, 0.0f, directionZ};
@@ -1311,6 +2078,12 @@ void GameScene::Update()
 				// 弾をリストに追加
 				bullets_.push_back(bullet);
 			}
+
+			// クロスボウの使用回数を1消費
+			--crossbowUses_;
+
+			// クロスボウの発射SEを再生
+			Audio::GetInstance()->PlayWave(shotSEHandle_, false, 0.4f);
 
 			// 次の射撃までクールタイムを設定
 			crossbowShotTimer_ = kCrossbowShotInterval;
@@ -1387,7 +2160,7 @@ void GameScene::Update()
 			}
 		}
 
-		// 追加：遠距離型の敵との当たり判定
+		// 遠距離型の敵との当たり判定
 		for (ArrowEnemy* arrowEnemy : arrowEnemies_) 
 		{
 			// 倒された敵は判定しない
@@ -1438,6 +2211,187 @@ void GameScene::Update()
 
 				// 遠距離型の敵を倒す
 				arrowEnemy->SetDead();
+			}
+		}
+
+		// 剣とボスの当たり判定
+		for (BossEnemy* bossEnemy : bossEnemies_)
+		{
+			// 死亡済み、または今回の攻撃で被弾済み
+			if (bossEnemy->IsDead() || bossEnemy->IsHitBySword()) 
+			{
+				continue;
+			}
+
+			// ボスへの方向を求める
+			Vector3 directionToBoss = bossEnemy->GetPosition() - swordPlayerPosition;
+
+			directionToBoss.y = 0.0f;
+
+			// ボスまでの距離
+			const float distance = Length(directionToBoss);
+
+			// 攻撃範囲
+			const float attackRange = kSwordAttackRange + bossEnemy->GetRadius();
+
+			// 攻撃範囲外なら判定しない
+			if (distance > attackRange)
+			{
+				continue;
+			}
+
+			// 攻撃が命中したか
+			bool isHit = false;
+
+			// ほぼ同じ位置にいる場合
+			if (distance <= 0.01f) 
+			{
+				isHit = true;
+			}
+			else
+			{
+				// 方向ベクトルを正規化
+				directionToBoss = Normalize(directionToBoss);
+
+				// 剣の攻撃方向との内積を求める
+				const float dot = Dot(forward, directionToBoss);
+
+				// 扇状の攻撃範囲内か判定
+				if (dot >= cosHalfAngle)
+				{
+					isHit = true;
+				}
+			}
+
+			// 攻撃が命中した場合
+			if (isHit) 
+			{
+				// 今回の攻撃で被弾したことを記録
+				bossEnemy->SetHitBySword(true);
+
+				// ボスにダメージを与える
+				bossEnemy->OnDamage(kSwordDamage);
+
+				// ボスを倒した場合
+				if (bossEnemy->IsDead()) 
+				{
+					SpawnDeathParticles(bossEnemy->GetPosition());
+				}
+			}
+		}
+
+		// 剣と高速・突進型の敵との当たり判定
+		for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+		{
+			// 倒された敵は判定しない
+			if (shieldEnemy->IsDead())
+			{
+				continue;
+			}
+
+			// プレイヤーから敵への方向を求める
+			Vector3 directionToEnemy = shieldEnemy->GetPosition() - swordPlayerPosition;
+
+			// XZ平面上で判定する
+			directionToEnemy.y = 0.0f;
+
+			// 敵までの距離を求める
+			const float distance = Length(directionToEnemy);
+
+			// 敵の半径を含めた攻撃範囲
+			const float attackRange = kSwordAttackRange + shieldEnemy->GetRadius();
+
+			// 攻撃範囲外の敵は判定しない
+			if (distance > attackRange) 
+			{
+				continue;
+			}
+
+			bool isHit = false;
+
+			// プレイヤーと敵がほぼ同じ位置にいる場合
+			if (distance <= 0.01f)
+			{
+				isHit = true;
+			}
+			else 
+			{
+				// 敵への方向を正規化
+				directionToEnemy = Normalize(directionToEnemy);
+
+				// 剣の攻撃方向との内積を求める
+				const float dot = Dot(forward, directionToEnemy);
+
+				// 扇形の攻撃範囲内にいるか判定
+				if (dot >= cosHalfAngle) 
+				{
+					isHit = true;
+				}
+			}
+
+			// 攻撃が命中した場合
+			if (isHit) 
+			{
+				// 敵撃破パーティクルを生成
+				SpawnDeathParticles(shieldEnemy->GetPosition());
+
+				// 敵を倒す
+				shieldEnemy->SetDead();
+			}
+		}
+
+		// 剣の通常攻撃と魔法型の敵の当たり判定
+		for (MagicEnemy* magicEnemy : magicEnemies_)
+		{
+			if (magicEnemy->IsDead())
+			{
+				continue;
+			}
+
+			// プレイヤーから敵への方向
+			Vector3 directionToEnemy = magicEnemy->GetPosition() - swordPlayerPosition;
+
+			directionToEnemy.y = 0.0f;
+
+			// 敵までの距離
+			const float distance = Length(directionToEnemy);
+
+			// 攻撃範囲
+			const float attackRange = kSwordAttackRange + magicEnemy->GetRadius();
+
+			// 攻撃範囲外の場合
+			if (distance > attackRange)
+			{
+				continue;
+			}
+
+			bool isHit = false;
+
+			// 敵とほぼ同じ位置にいる場合
+			if (distance <= 0.01f)
+			{
+				isHit = true;
+			}
+			else 
+			{
+				// 方向を正規化
+				directionToEnemy = Normalize(directionToEnemy);
+
+				// 攻撃方向との内積を求める
+				const float dot = Dot(forward, directionToEnemy);
+
+				// 扇形の攻撃範囲内か判定
+				if (dot >= cosHalfAngle)
+				{
+					isHit = true;
+				}
+			}
+
+			// 命中した場合
+			if (isHit) 
+			{
+				SpawnDeathParticles(magicEnemy->GetPosition());
+				magicEnemy->SetDead();
 			}
 		}
 	}
@@ -1592,6 +2546,95 @@ void GameScene::Update()
 				break;
 			}
 		}
+
+		// 既に消滅した弾は判定しない
+		if (bullet->IsDead())
+		{
+			continue;
+		}
+
+		// 弾と高速・突進型の敵との当たり判定
+		for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+		{
+			// 倒された敵は判定しない
+			if (shieldEnemy->IsDead()) 
+			{
+				continue;
+			}
+
+			// 弾と敵の位置を取得
+			const Vector3& bulletPosition = bullet->GetPosition();
+			const Vector3& enemyPosition = shieldEnemy->GetPosition();
+
+			// XZ平面上の距離を計算
+			const float distanceX = bulletPosition.x - enemyPosition.x;
+			const float distanceZ = bulletPosition.z - enemyPosition.z;
+
+			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+			// 当たり判定半径の合計
+			const float radius = bullet->GetRadius() + shieldEnemy->GetRadius();
+
+			// 円同士が重なっていたら命中
+			if (distanceSquared <= radius * radius)
+			{
+				// 敵撃破パーティクルを生成
+				SpawnDeathParticles(shieldEnemy->GetPosition());
+
+				// 敵を倒す
+				shieldEnemy->SetDead();
+
+				// 弾を消滅させる
+				bullet->SetDead();
+
+				break;
+			}
+		}
+
+		// 既に消滅した弾は判定しない
+		if (bullet->IsDead()) {
+			continue;
+		}
+
+		// クロスボウの弾と魔法型の敵の当たり判定
+		for (MagicEnemy* magicEnemy : magicEnemies_)
+		{
+			// 撃破済みの敵は判定しない
+			if (magicEnemy->IsDead())
+			{
+				continue;
+			}
+
+			const Vector3& bulletPosition = bullet->GetPosition();
+
+			const Vector3& enemyPosition = magicEnemy->GetPosition();
+
+			// XZ平面上の距離を計算
+			const float distanceX = bulletPosition.x - enemyPosition.x;
+
+			const float distanceZ = bulletPosition.z - enemyPosition.z;
+
+			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+			// 当たり判定半径の合計
+			const float radius = bullet->GetRadius() + magicEnemy->GetRadius();
+
+			// 命中判定
+			if (distanceSquared <= radius * radius)
+			{
+				// 撃破パーティクルを生成
+				SpawnDeathParticles(magicEnemy->GetPosition());
+
+				// 敵を撃破
+				magicEnemy->SetDead();
+
+				// 弾を消滅させる
+				bullet->SetDead();
+
+				break;
+			}
+		}
+
 	}
 
 	// 敵撃破パーティクルを更新
@@ -1683,8 +2726,92 @@ void GameScene::Update()
 		}
 	}
 
+	// 撃破されたボスを削除
+	for (auto it = bossEnemies_.begin(); it != bossEnemies_.end();) 
+	{
+		if ((*it)->IsDead()) 
+		{
+			// 撃破数を加算
+			++killCount_;
+
+			// ボス撃破スコアを加算
+			score_ += kBossEnemyScore;
+
+			// ボスのメモリを解放
+			delete *it;
+
+			// リストから削除
+			it = bossEnemies_.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+
+	// 撃破された高速・突進型の敵を削除
+	for (auto it = shieldEnemies_.begin(); it != shieldEnemies_.end();) 
+	{
+		// 敵が倒されている場合
+		if ((*it)->IsDead())
+		{
+			// 撃破数を加算
+			++killCount_;
+
+			// スコアを加算
+			score_ += kShieldEnemyScore;
+
+			// 回復アイテムのドロップ判定
+			TrySpawnHealItem((*it)->GetPosition());
+
+			// 敵のメモリを解放
+			delete *it;
+
+			// リストから削除
+			it = shieldEnemies_.erase(it);
+		}
+		else
+		{
+			// 次の敵へ進む
+			++it;
+		}
+	}
+
+	// 撃破された魔法型の敵を削除
+	for (auto it = magicEnemies_.begin(); it != magicEnemies_.end();)
+	{
+		// 撃破されている場合
+		if ((*it)->IsDead()) 
+		{
+			// 撃破数を加算
+			++killCount_;
+
+			// スコアを加算
+			score_ += kMagicEnemyScore;
+
+			// 回復アイテムのドロップ判定
+			TrySpawnHealItem((*it)->GetPosition());
+
+			// 魔法型の敵を解放
+			delete *it;
+
+			// リストから削除
+			it = magicEnemies_.erase(it);
+		}
+		else 
+		{
+			++it;
+		}
+	}
+
+	// 敵を撃破した場合にSEを再生
+	if (killCount_ > previousKillCount) 
+	{
+		Audio::GetInstance()->PlayWave(enemyDefeatSEHandle_, false, 0.4f);
+	}
+
 	// 寿命が尽きた弾を削除
-	for (auto it = bullets_.begin(); it != bullets_.end();) 
+	for (auto it = bullets_.begin(); it != bullets_.end();)
 	{
 
 		if ((*it)->IsDead()) 
@@ -1718,12 +2845,12 @@ void GameScene::Update()
 	// GPUに転送
 	camera_.TransferMatrix();
 
-	// ゲームオーバー表示用モデルを画面中央付近に配置
+	// ゲームオーバーの文字を画面中央より上に配置
 	gameOverWorldTransform_.translation_ = 
 	{
 	    playerPosition.x,
-	    2.0f,
-	    playerPosition.z - 2.0f,
+	    11.0f,
+	    playerPosition.z - 1.5f,
 	};
 
 	// ワールド行列を更新
@@ -1733,12 +2860,12 @@ void GameScene::Update()
 
 	gameOverWorldTransform_.TransferMatrix();
 
-	// 描画位置を少し高くして確認
-	retryWorldTransform_.translation_ =
+	// リトライ案内を画面中央より下に配置
+	retryWorldTransform_.translation_ = 
 	{
 	    playerPosition.x,
-	    5.0f,
-	    playerPosition.z - 5.0f,
+	    8.5f,
+	    playerPosition.z - 8.5f,
 	};
 
 	// ワールド行列を更新
@@ -1746,6 +2873,165 @@ void GameScene::Update()
 	                                 MakeRotateZMatrix(retryWorldTransform_.rotation_.z) * MakeTranslateMatrix(retryWorldTransform_.translation_);
 
 	retryWorldTransform_.TransferMatrix();
+
+	// タイトルに戻るための操作案内を配置
+	backTitleWordWorldTransform_.translation_ = {playerPosition.x, 8.0f, playerPosition.z - 11.0f};
+
+	// ワールド行列を更新
+	backTitleWordWorldTransform_.matWorld_ = MakeScaleMatrix(backTitleWordWorldTransform_.scale_) * MakeRotateXMatrix(backTitleWordWorldTransform_.rotation_.x) *
+	                                         MakeRotateYMatrix(backTitleWordWorldTransform_.rotation_.y) * MakeRotateZMatrix(backTitleWordWorldTransform_.rotation_.z) *
+	                                         MakeTranslateMatrix(backTitleWordWorldTransform_.translation_);
+
+	// GPUに転送
+	backTitleWordWorldTransform_.TransferMatrix();
+
+	// ゲームオーバー画面の背景を配置
+	gameOverBackgroundWorldTransform_.translation_ = 
+	{
+	    playerPosition.x,
+	    8.0f,
+	    playerPosition.z - 5.5f,
+	};
+
+	// 背景のワールド行列を更新
+	gameOverBackgroundWorldTransform_.matWorld_ = MakeScaleMatrix(gameOverBackgroundWorldTransform_.scale_) * MakeRotateXMatrix(gameOverBackgroundWorldTransform_.rotation_.x) *
+	                                              MakeRotateYMatrix(gameOverBackgroundWorldTransform_.rotation_.y) * MakeRotateZMatrix(gameOverBackgroundWorldTransform_.rotation_.z) *
+	                                              MakeTranslateMatrix(gameOverBackgroundWorldTransform_.translation_);
+
+	gameOverBackgroundWorldTransform_.TransferMatrix();
+
+	// 最終スコアの文字を配置
+	finalScoreWordWorldTransform_.translation_ = 
+	{
+	    playerPosition.x,
+	    11.0f,
+	    playerPosition.z - 4.5f,
+	};
+
+	// 最終スコアの文字のワールド行列を更新
+	finalScoreWordWorldTransform_.matWorld_ = MakeScaleMatrix(finalScoreWordWorldTransform_.scale_) * MakeRotateXMatrix(finalScoreWordWorldTransform_.rotation_.x) *
+	                                          MakeRotateYMatrix(finalScoreWordWorldTransform_.rotation_.y) * MakeRotateZMatrix(finalScoreWordWorldTransform_.rotation_.z) *
+	                                          MakeTranslateMatrix(finalScoreWordWorldTransform_.translation_);
+
+	finalScoreWordWorldTransform_.TransferMatrix();
+
+	// ゲームオーバー時の最終スコアを更新
+	if (player_->GetHP() <= 0) 
+	{
+		// ハイスコアを上回った場合は記録を更新
+		if (score_ > highScore_)
+		{
+			highScore_ = score_;
+			isNewRecord_ = true;
+
+			// ハイスコアをファイルに保存
+			SaveHighScore();
+		}
+
+		// 表示するスコアを8桁以内に制限
+		int finalDisplayScore = std::clamp(score_, 0, 99999999);
+
+		// スコアを文字列に変換
+		const std::string finalScoreString = std::to_string(finalDisplayScore);
+
+		// 表示する桁数を取得
+		finalScoreDigitCount_ = static_cast<int>(finalScoreString.size());
+
+		// 数字の大きさと間隔
+		const float finalNumberScale = 0.75f;
+		const float finalNumberSpacing = 1.1f;
+
+		// 最終スコアの数字を配置
+		for (int i = 0; i < finalScoreDigitCount_; ++i)
+		{
+			// 文字を数字に変換
+			finalScoreDigits_[i] = finalScoreString[i] - '0';
+
+			// ワールド変換を取得
+			WorldTransform& transform = finalScoreNumberWorldTransforms_[i];
+
+			// 数字の大きさ
+			transform.scale_ = {finalNumberScale, finalNumberScale, finalNumberScale};
+
+			// 中央揃えにするためのX座標の補正
+			const float finalScoreOffsetX = (static_cast<float>(i) - static_cast<float>(finalScoreDigitCount_ - 1) * 0.5f) * finalNumberSpacing;
+
+			// FINAL SCOREの文字より下に配置
+			transform.translation_ = {playerPosition.x + finalScoreOffsetX, 10.5f, playerPosition.z - 6.0f};
+
+			// ワールド行列を更新
+			transform.matWorld_ = MakeScaleMatrix(transform.scale_) * MakeRotateXMatrix(transform.rotation_.x) * MakeRotateYMatrix(transform.rotation_.y) * MakeRotateZMatrix(transform.rotation_.z) *
+			                      MakeTranslateMatrix(transform.translation_);
+
+			// GPUに転送
+			transform.TransferMatrix();
+		}
+
+		// ハイスコアの文字を配置
+		highScoreWordWorldTransform_.translation_ = {playerPosition.x - 3.0f, 9.5f, playerPosition.z - 8.0f};
+
+		// ハイスコアの文字のワールド行列を更新
+		highScoreWordWorldTransform_.matWorld_ = MakeScaleMatrix(highScoreWordWorldTransform_.scale_) * MakeRotateXMatrix(highScoreWordWorldTransform_.rotation_.x) *
+		                                         MakeRotateYMatrix(highScoreWordWorldTransform_.rotation_.y) * MakeRotateZMatrix(highScoreWordWorldTransform_.rotation_.z) *
+		                                         MakeTranslateMatrix(highScoreWordWorldTransform_.translation_);
+
+		highScoreWordWorldTransform_.TransferMatrix();
+
+		// ハイスコアを8桁以内に制限
+		const int highDisplayScore = std::clamp(highScore_, 0, 99999999);
+
+		// ハイスコアを文字列に変換
+		const std::string highScoreString = std::to_string(highDisplayScore);
+
+		// 表示桁数を取得
+		highScoreDigitCount_ = static_cast<int>(highScoreString.size());
+
+		// 数字の間隔
+		const float highScoreNumberSpacing = 0.8f;
+
+		// ハイスコアの数字を配置
+		for (int i = 0; i < highScoreDigitCount_; ++i)
+		{
+			// 文字を数字に変換
+			highScoreDigits_[i] = highScoreString[i] - '0';
+
+			// ワールド変換を取得
+			WorldTransform& highScoreTransform = highScoreNumberWorldTransforms_[i];
+
+			// 数字の中央揃え
+			const float highScoreOffsetX = (static_cast<float>(i) - static_cast<float>(highScoreDigitCount_ - 1) * 0.5f) * highScoreNumberSpacing;
+
+			// HIGH SCOREの文字の右側に配置
+			highScoreTransform.translation_ = {playerPosition.x + 3.0f + highScoreOffsetX, 9.5f, playerPosition.z - 8.0f};
+
+			// ワールド行列を更新
+			highScoreTransform.matWorld_ = MakeScaleMatrix(highScoreTransform.scale_) * MakeRotateXMatrix(highScoreTransform.rotation_.x) * MakeRotateYMatrix(highScoreTransform.rotation_.y) *
+			                               MakeRotateZMatrix(highScoreTransform.rotation_.z) * MakeTranslateMatrix(highScoreTransform.translation_);
+
+			highScoreTransform.TransferMatrix();
+		}
+
+		// ハイスコアを更新した場合
+		if (isNewRecord_)
+		{
+			// NEW RECORDの文字を配置
+			newRecordWorldTransform_.translation_ = {playerPosition.x, 8.8f, playerPosition.z - 9.1f};
+
+			// ワールド行列を更新
+			newRecordWorldTransform_.matWorld_ = MakeScaleMatrix(newRecordWorldTransform_.scale_) * MakeRotateXMatrix(newRecordWorldTransform_.rotation_.x) *
+			                                     MakeRotateYMatrix(newRecordWorldTransform_.rotation_.y) * MakeRotateZMatrix(newRecordWorldTransform_.rotation_.z) *
+			                                     MakeTranslateMatrix(newRecordWorldTransform_.translation_);
+
+			newRecordWorldTransform_.TransferMatrix();
+		}
+
+	}
+
+    // 武器UIの位置と使用回数を更新
+	UpdateWeaponUI();
+
+	// 武器の使用回数確認用UI
+//	DrawWeaponDebugUI();
 
 }
 
@@ -1825,6 +3111,99 @@ void GameScene::SpawnShieldShockwave(const Vector3& position)
 			arrowEnemy->SetDead();
 		}
 	}
+
+	// ボスと衝撃波の当たり判定
+	for (BossEnemy* bossEnemy : bossEnemies_) 
+	{
+		// 倒されたボスは判定しない
+		if (bossEnemy->IsDead())
+		{
+			continue;
+		}
+
+		// ボスの位置を取得
+		const Vector3& bossPosition = bossEnemy->GetPosition();
+
+		// XZ平面上の距離を計算
+		const float distanceX = bossPosition.x - position.x;
+		const float distanceZ = bossPosition.z - position.z;
+
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		// 衝撃波とボスの当たり判定半径の合計
+		const float radius = kShieldShockwaveRadius + bossEnemy->GetRadius();
+
+		// 衝撃波の範囲内にボスが存在する場合
+		if (distanceSquared <= radius * radius) 
+		{
+			// ボスにダメージを与える
+			bossEnemy->OnDamage(kShieldShockwaveDamage);
+
+			// ボスを倒した場合
+			if (bossEnemy->IsDead()) 
+			{
+				SpawnDeathParticles(bossEnemy->GetPosition());
+			}
+		}
+	}
+
+	// 衝撃波と高速・突進型の敵との当たり判定
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+	{
+		// 倒された敵は判定しない
+		if (shieldEnemy->IsDead())
+		{
+			continue;
+		}
+
+		// 敵の位置を取得
+		const Vector3& enemyPosition = shieldEnemy->GetPosition();
+
+		// 衝撃波の中心から敵までの距離を計算
+		const float distanceX = enemyPosition.x - position.x;
+
+		const float distanceZ = enemyPosition.z - position.z;
+
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		// 衝撃波と敵の当たり判定半径の合計
+		const float radius = kShieldShockwaveRadius + shieldEnemy->GetRadius();
+
+		// 衝撃波の範囲内にいる場合
+		if (distanceSquared <= radius * radius) 
+		{
+			// 敵撃破パーティクルを生成
+			SpawnDeathParticles(shieldEnemy->GetPosition());
+
+			// 敵を倒す
+			shieldEnemy->SetDead();
+		}
+	}
+
+	// 盾の衝撃波と魔法型の敵の当たり判定
+	for (MagicEnemy* magicEnemy : magicEnemies_)
+	{
+		if (magicEnemy->IsDead())
+		{
+			continue;
+		}
+
+		const Vector3& enemyPosition = magicEnemy->GetPosition();
+
+		const float distanceX = enemyPosition.x - position.x;
+
+		const float distanceZ = enemyPosition.z - position.z;
+
+		const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+
+		const float radius = kShieldShockwaveRadius + magicEnemy->GetRadius();
+
+		if (distanceSquared <= radius * radius)
+		{
+			SpawnDeathParticles(magicEnemy->GetPosition());
+			magicEnemy->SetDead();
+		}
+	}
 }
 
 // 回復アイテムのドロップ判定
@@ -1851,10 +3230,21 @@ void GameScene::TrySpawnHealItem(const Vector3& position)
 	}
 }
 
-void GameScene::Retry()
+void GameScene::Retry() 
 {
-	// プレイヤーの状態をリセット
+	// タイトル画面への帰還要求をリセット
+	isBackToTitleRequested_ = false;
+
+	// リトライ要求をリセット
+	isRetryRequested_ = false;
+
 	player_->Reset();
+
+	// リセット後のプレイヤーの位置に床を再配置
+	UpdateFieldTiles();
+
+	// 武器UIの位置を更新
+	UpdateWeaponUI();
 
 	// 既存の弾をすべて削除
 	for (Bullet* bullet : bullets_) 
@@ -1869,6 +3259,21 @@ void GameScene::Retry()
 		delete enemy;
 	}
 	enemies_.clear();
+
+	// 既存の高速・突進型の敵をすべて削除
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+	{
+		delete shieldEnemy;
+	}
+	shieldEnemies_.clear();
+
+	// 魔法型の敵を削除
+	for (MagicEnemy* magicEnemy : magicEnemies_)
+	{
+		delete magicEnemy;
+	}
+
+	magicEnemies_.clear();
 
 	// ボスの解放
 	for (BossEnemy* bossEnemy : bossEnemies_)
@@ -1891,6 +3296,14 @@ void GameScene::Retry()
 	}
 	enemyArrows_.clear();
 
+	// 魔法弾を削除
+	for (MagicBall* magicBall : magicBalls_)
+	{
+		delete magicBall;
+	}
+
+	magicBalls_.clear();
+
 	// 敵撃破パーティクルをすべて削除
 	for (DeathParticles* particles : deathParticles_) 
 	{
@@ -1912,32 +3325,42 @@ void GameScene::Retry()
 	}
 	shieldShockwaves_.clear();
 
-	// 初期配置の敵を再生成
-	const Vector3 enemyPositions[] =
-	{
-	    {5.0f,  0.0f, 5.0f },
-	    {-5.0f, 0.0f, 5.0f },
-	    {0.0f,  0.0f, -5.0f},
-	};
-
-	for (const Vector3& position : enemyPositions)
-	{
-		Enemy* enemy = new Enemy();
-		enemy->Initialize(enemyModel_, position);
-		enemies_.push_back(enemy);
-	}
-
 	// 通常型の敵の出現タイマーをリセット
 	enemySpawnTimer_ = 0;
 
 	// 遠距離型の敵の出現タイマーをリセット
 	arrowEnemySpawnTimer_ = 0;
 
+	// 高速・突進型の敵の出現タイマーを初期化
+	shieldEnemySpawnTimer_ = 0;
+
+	// 魔法型の敵の出現タイマーをリセット
+	magicEnemySpawnTimer_ = 0;
+
+	// ボスの出現タイマーをリセット
+	bossEnemySpawnTimer_ = 0;
+
 	// プレイヤーの接触フラグをリセット
 	isPlayerColliding_ = false;
 
 	// 武器をクロスボウに戻す
 	currentWeapon_ = WeaponType::kCrossbow;
+
+	// 各武器の使用回数を初期化
+	crossbowUses_ = kCrossbowMaxUses;
+	swordUses_ = kSwordMaxUses;
+	shieldUses_ = kShieldMaxUses;
+
+	// 各武器の回復タイマーを初期化
+	crossbowRecoveryTimer_ = 0;
+	swordRecoveryTimer_ = 0;
+	shieldRecoveryTimer_ = 0;
+
+	// 保存されているハイスコアを読み込む
+	LoadHighScore();
+
+	// ハイスコア更新フラグを初期化
+	isNewRecord_ = false;
 
 	// クロスボウの射撃タイマーをリセット
 	crossbowShotTimer_ = 0;
@@ -1966,9 +3389,11 @@ void GameScene::Retry()
 	// スコアをリセット
 	score_ = 0;
 
+	// ハイスコア更新フラグを初期化
+	isNewRecord_ = false;
+
 	// 生存時間ボーナスの獲得回数をリセット
 	survivalBonusCount_ = 0;
-
 }
 
 void GameScene::Draw()
@@ -1977,7 +3402,14 @@ void GameScene::Draw()
 	Model::PreDraw();
 
 	// フィールドの描画
-	fieldModel_->Draw(fieldWorldTransform_, camera_);
+	// すべての床タイルを描画
+	for (int z = 0; z < kFieldTileCountZ; ++z) 
+	{
+		for (int x = 0; x < kFieldTileCountX; ++x) 
+		{
+			fieldModel_->Draw(fieldWorldTransforms_[z][x], camera_);
+		}
+	}
 
 	// プレイヤーの描画
 	player_->Draw(camera_);
@@ -2006,6 +3438,12 @@ void GameScene::Draw()
 		bullet->Draw(camera_);
 	}
 
+	// 魔法弾を描画
+	for (MagicBall* magicBall : magicBalls_) 
+	{
+		magicBall->Draw(camera_);
+	}
+
 	// 敵撃破パーティクルを描画
 	for (DeathParticles* particles : deathParticles_) 
 	{
@@ -2016,6 +3454,18 @@ void GameScene::Draw()
 	for (Enemy* enemy : enemies_) 
 	{
 		enemy->Draw(camera_);
+	}
+
+	// 高速・突進型の敵を描画
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+	{
+		shieldEnemy->Draw(camera_);
+	}
+
+	// 魔法型の敵を描画
+	for (MagicEnemy* magicEnemy : magicEnemies_) 
+	{
+		magicEnemy->Draw(camera_);
 	}
 
 	// ボスの描画
@@ -2168,11 +3618,120 @@ void GameScene::Draw()
 		numberModels_[scoreDigits[i]]->Draw(scoreNumberWorldTransforms_[i], camera_);
 	}
 
-	// HPが0ならゲームオーバーとリトライ案内を表示
+	// 武器UIの背景パネルを描画
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		weaponUIBaseModel_->Draw(weaponUIBaseWorldTransforms_[i], camera_);
+	}
+
+	// クロスボウのアイコンを描画
+	crossbowModel_->Draw(weaponUIIconWorldTransforms_[0], camera_);
+
+	// 剣のアイコンを描画
+	swordModel_->Draw(weaponUIIconWorldTransforms_[1], camera_);
+
+	// 盾のアイコンを描画
+	shieldModel_->Draw(weaponUIIconWorldTransforms_[2], camera_);
+
+	// 選択中の武器に対応する外枠を描画
+	switch (currentWeapon_) 
+	{
+	case WeaponType::kCrossbow:
+		weaponUIFrameModel_->Draw(weaponUIFrameWorldTransforms_[0], camera_);
+		break;
+
+	case WeaponType::kSword:
+		weaponUIFrameModel_->Draw(weaponUIFrameWorldTransforms_[1], camera_);
+		break;
+
+	case WeaponType::kShield:
+		weaponUIFrameModel_->Draw(weaponUIFrameWorldTransforms_[2], camera_);
+		break;
+	}
+
+	// 武器UIのキー番号を描画
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		numberModels_[i + 1]->Draw(weaponUIKeyNumberWorldTransforms_[i], camera_);
+	}
+
+	// 武器UIの使用回数を描画
+	for (int i = 0; i < kWeaponUICount; ++i) 
+	{
+		for (int j = 0; j < weaponUIUsesCharCounts_[i]; ++j)
+		{
+			// 表示する文字を取得
+			const int character = weaponUIUsesCharacters_[i][j];
+
+			// スラッシュの場合
+			if (character == 10)
+			{
+				slashModel_->Draw(weaponUIUsesWorldTransforms_[i][j], camera_);
+			}
+			// 数字の場合
+			else 
+			{
+				numberModels_[character]->Draw(weaponUIUsesWorldTransforms_[i][j], camera_);
+			}
+		}
+	}
+
+	// 武器の回復ゲージ背景を描画
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		weaponRecoveryBarBaseModel_->Draw(weaponRecoveryBarBaseWorldTransforms_[i], camera_);
+	}
+
+	// 武器の回復ゲージを描画
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		// 回復進行度が0の場合は描画しない
+		if (weaponRecoveryBarWorldTransforms_[i].scale_.x <= 0.0f) 
+		{
+			continue;
+		}
+
+		weaponRecoveryBarModel_->Draw(weaponRecoveryBarWorldTransforms_[i], camera_);
+	}
+
+	// HPが0ならゲームオーバー画面を表示
 	if (player_->GetHP() <= 0) 
 	{
+		// 背景を描画
+		gameOverBackgroundModel_->Draw(gameOverBackgroundWorldTransform_, camera_);
+
+		// GAME OVERの文字を描画
 		gameOverModel_->Draw(gameOverWorldTransform_, camera_);
+
+		// FINAL SCOREの文字を描画
+		finalScoreWordModel_->Draw(finalScoreWordWorldTransform_, camera_);
+
+		// 最終スコアの数字を描画
+		for (int i = 0; i < finalScoreDigitCount_; ++i)
+		{
+			numberModels_[finalScoreDigits_[i]]->Draw(finalScoreNumberWorldTransforms_[i], camera_);
+		}
+
+		// ハイスコアの文字を描画
+		highScoreWordModel_->Draw(highScoreWordWorldTransform_, camera_);
+
+		// ハイスコアの数字を描画
+		for (int i = 0; i < highScoreDigitCount_; ++i) 
+		{
+			numberModels_[highScoreDigits_[i]]->Draw(highScoreNumberWorldTransforms_[i], camera_);
+		}
+
+		// ハイスコアを更新した場合のみ表示
+		if (isNewRecord_) 
+		{
+			newRecordModel_->Draw(newRecordWorldTransform_, camera_);
+		}
+
+		// リトライ案内を描画
 		retryModel_->Draw(retryWorldTransform_, camera_);
+
+		// タイトルに戻るための操作案内を描画
+		backTitleWordModel_->Draw(backTitleWordWorldTransform_, camera_);
 	}
 
 	// 3Dオブジェクトの描画終了
@@ -2211,6 +3770,17 @@ GameScene::~GameScene()
 	delete bulletModel_;
 	bulletModel_ = nullptr;
 
+	// 魔法弾を解放
+	for (MagicBall* magicBall : magicBalls_)
+	{
+		delete magicBall;
+	}
+
+	magicBalls_.clear();
+
+	// 魔法弾のモデルを解放
+	delete magicBallModel_;
+
 	// すべての敵を削除
 	for (Enemy* enemy : enemies_)
 	{
@@ -2221,6 +3791,31 @@ GameScene::~GameScene()
 	// 敵のモデルを解放
 	delete enemyModel_;
 	enemyModel_ = nullptr;
+
+	// 高速・突進型の敵をすべて解放
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+	{
+		delete shieldEnemy;
+	}
+	shieldEnemies_.clear();
+
+	// 高速・突進型の敵のモデルを解放
+	delete shieldEnemyModel_;
+	shieldEnemyModel_ = nullptr;
+
+	// 魔法型の敵を解放
+	for (MagicEnemy* magicEnemy : magicEnemies_)
+	{
+		delete magicEnemy;
+	}
+
+	magicEnemies_.clear();
+
+	// 魔法型の敵のモデルを解放
+	delete magicEnemyModel_;
+
+	// 杖のモデルを解放
+	delete magicLodModel_;
 
 	// すべての回復アイテムを解放
 	for (HealItem* healItem : healItems_)
@@ -2262,6 +3857,26 @@ GameScene::~GameScene()
 	// HPゲージの外枠モデルを解放
 	delete hpBarFrameModel_;
 	hpBarFrameModel_ = nullptr;
+
+	// 武器UIの背景パネルモデルを解放
+	delete weaponUIBaseModel_;
+	weaponUIBaseModel_ = nullptr;
+
+	// 武器UIの選択枠モデルを解放
+	delete weaponUIFrameModel_;
+	weaponUIFrameModel_ = nullptr;
+
+	// スラッシュのモデルを解放
+	delete slashModel_;
+	slashModel_ = nullptr;
+
+	// 回復ゲージ用モデルを解放
+	delete weaponRecoveryBarModel_;
+	weaponRecoveryBarModel_ = nullptr;
+
+	// 回復ゲージ背景用モデルを解放
+	delete weaponRecoveryBarBaseModel_;
+	weaponRecoveryBarBaseModel_ = nullptr;
 
 	// ゲームオーバー表示用モデルの解放
 	delete gameOverModel_;
@@ -2327,4 +3942,674 @@ GameScene::~GameScene()
 	// ボスのモデルを解放
 	delete bossEnemyModel_;
 
+	// 最終スコアの文字モデルを解放
+	delete finalScoreWordModel_;
+
+	// ゲームオーバー画面の背景モデルを解放
+	delete gameOverBackgroundModel_;
+
+	// ハイスコアの文字モデルを解放
+	delete highScoreWordModel_;
+
+	// NEW RECORDの文字モデルを解放
+	delete newRecordModel_;
+
+	// タイトルに戻るための操作案内モデルを解放
+	delete backTitleWordModel_;
+
 }
+
+void GameScene::CheckSwordStepCollision(const Vector3& startPosition, const Vector3& endPosition)
+{
+	// 踏み込みの移動方向
+	Vector3 stepVector = endPosition - startPosition;
+	stepVector.y = 0.0f;
+
+	// 移動距離の2乗
+	const float stepLengthSquared = Dot(stepVector, stepVector);
+
+	// 移動していなければ判定しない
+	if (stepLengthSquared <= 0.0001f)
+	{
+		return;
+	}
+
+	// 踏み込み経路と敵の当たり判定
+	auto isHit = [&](const Vector3& enemyPosition, float enemyRadius) -> bool 
+		{
+		// 踏み込み開始位置から敵へのベクトル
+		Vector3 toEnemy = enemyPosition - startPosition;
+		toEnemy.y = 0.0f;
+
+		// 線分上の最近接点を求めるための係数
+		float t = Dot(toEnemy, stepVector) / stepLengthSquared;
+
+		// 線分の範囲内に制限
+		if (t < 0.0f) 
+		{
+			t = 0.0f;
+		}
+		else if (t > 1.0f) 
+		{
+			t = 1.0f;
+		}
+
+		// 踏み込み経路上の最近接点
+		const Vector3 closestPoint = startPosition + stepVector * t;
+
+		// 敵と最近接点の距離
+		const float dx = enemyPosition.x - closestPoint.x;
+
+		const float dz = enemyPosition.z - closestPoint.z;
+
+		const float distanceSquared = dx * dx + dz * dz;
+
+		// 当たり判定半径の合計
+		const float radius = kSwordStepAttackRadius + enemyRadius;
+
+		return distanceSquared <= radius * radius;
+	};
+
+	// 通常型の敵との当たり判定
+	for (Enemy* enemy : enemies_) 
+	{
+		if (enemy->IsDead())
+		{
+			continue;
+		}
+
+		if (isHit(enemy->GetPosition(), enemy->GetRadius()))
+		{
+			SpawnDeathParticles(enemy->GetPosition());
+			enemy->SetDead();
+		}
+	}
+
+	// 遠距離型の敵との当たり判定
+	for (ArrowEnemy* arrowEnemy : arrowEnemies_)
+	{
+		if (arrowEnemy->IsDead())
+		{
+			continue;
+		}
+
+		if (isHit(arrowEnemy->GetPosition(), arrowEnemy->GetRadius()))
+		{
+			SpawnDeathParticles(arrowEnemy->GetPosition());
+			arrowEnemy->SetDead();
+		}
+	}
+
+	// ボスとの当たり判定
+	for (BossEnemy* bossEnemy : bossEnemies_)
+	{
+		// 死亡済み、または今回の攻撃で被弾済み
+		if (bossEnemy->IsDead() || bossEnemy->IsHitBySword())
+		{
+			continue;
+		}
+
+		if (isHit(bossEnemy->GetPosition(), bossEnemy->GetRadius())) 
+		{
+			// 今回の剣攻撃で被弾したことを記録
+			bossEnemy->SetHitBySword(true);
+
+			// ボスにダメージを与える
+			bossEnemy->OnDamage(kSwordDamage);
+
+			// ボスを倒した場合
+			if (bossEnemy->IsDead())
+			{
+				SpawnDeathParticles(bossEnemy->GetPosition());
+			}
+		}
+	}
+
+	// 踏み込み攻撃と高速・突進型の敵との当たり判定
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+	{
+		// 倒された敵は判定しない
+		if (shieldEnemy->IsDead()) 
+		{
+			continue;
+		}
+
+		// 踏み込み攻撃の範囲内にいるか判定
+		if (isHit(shieldEnemy->GetPosition(), shieldEnemy->GetRadius()))
+		{
+			// 敵撃破パーティクルを生成
+			SpawnDeathParticles(shieldEnemy->GetPosition());
+
+			// 敵を倒す
+			shieldEnemy->SetDead();
+		}
+	}
+
+	// 剣の踏み込みと魔法型の敵の当たり判定
+	for (MagicEnemy* magicEnemy : magicEnemies_) 
+	{
+		if (magicEnemy->IsDead()) 
+		{
+			continue;
+		}
+
+		if (isHit(magicEnemy->GetPosition(), magicEnemy->GetRadius()))
+		{
+			SpawnDeathParticles(magicEnemy->GetPosition());
+			magicEnemy->SetDead();
+		}
+	}
+}
+
+// 非装備中の武器の使用回数を回復する
+void GameScene::UpdateWeaponRecovery() 
+{
+	// クロスボウの回復処理
+	if (currentWeapon_ != WeaponType::kCrossbow && crossbowUses_ < kCrossbowMaxUses) 
+	{
+		++crossbowRecoveryTimer_;
+
+		if (crossbowRecoveryTimer_ >= kCrossbowRecoveryInterval)
+		{
+			// 使用回数を1回復
+			++crossbowUses_;
+
+			// 回復タイマーをリセット
+			crossbowRecoveryTimer_ = 0;
+		}
+	}
+
+	// 剣の回復処理
+	if (currentWeapon_ != WeaponType::kSword && swordUses_ < kSwordMaxUses) 
+	{
+		++swordRecoveryTimer_;
+
+		if (swordRecoveryTimer_ >= kSwordRecoveryInterval)
+		{
+			// 使用回数を1回復
+			++swordUses_;
+
+			// 回復タイマーをリセット
+			swordRecoveryTimer_ = 0;
+		}
+	}
+
+	// 盾の回復処理
+	if (currentWeapon_ != WeaponType::kShield && shieldUses_ < kShieldMaxUses)
+	{
+		++shieldRecoveryTimer_;
+
+		if (shieldRecoveryTimer_ >= kShieldRecoveryInterval) 
+		{
+			// 使用回数を1回復
+			++shieldUses_;
+
+			// 回復タイマーをリセット
+			shieldRecoveryTimer_ = 0;
+		}
+	}
+}
+
+// 武器の使用回数確認用UI
+void GameScene::DrawWeaponDebugUI()
+{
+#ifdef USE_IMGUI
+
+	// ImGuiのコンテキストが存在するか確認
+	if (ImGui::GetCurrentContext() == nullptr)
+	{
+		return;
+	}
+
+	// ImGuiのフレーム数を確認
+	const int imguiFrameCount = ImGui::GetFrameCount();
+
+	// 確認用
+	if (imguiFrameCount == 0)
+	{
+		return;
+	}
+
+	ImGui::Begin("Weapon Status");
+
+	// 現在装備している武器を表示
+	switch (currentWeapon_)
+	{
+	case WeaponType::kCrossbow:
+		ImGui::Text("Current Weapon : Crossbow");
+		break;
+
+	case WeaponType::kSword:
+		ImGui::Text("Current Weapon : Sword");
+		break;
+
+	case WeaponType::kShield:
+		ImGui::Text("Current Weapon : Shield");
+		break;
+	}
+
+	ImGui::Separator();
+
+	// クロスボウの使用回数
+	ImGui::Text("Crossbow : %d / %d", crossbowUses_, kCrossbowMaxUses);
+
+	ImGui::ProgressBar(static_cast<float>(crossbowUses_) / static_cast<float>(kCrossbowMaxUses));
+
+	// クロスボウの回復状況
+	ImGui::Text("Recovery");
+
+	ImGui::ProgressBar(static_cast<float>(crossbowRecoveryTimer_) / static_cast<float>(kCrossbowRecoveryInterval));
+
+	if (crossbowUses_ >= kCrossbowMaxUses)
+	{
+		ImGui::Text("Full");
+	} 
+	else if (currentWeapon_ == WeaponType::kCrossbow)
+	{
+		ImGui::Text("Equipped - Recovery Paused");
+	}
+	else 
+	{
+		ImGui::Text("Recovering");
+	}
+
+	ImGui::Separator();
+
+	// 剣の使用回数
+	ImGui::Text("Sword : %d / %d", swordUses_, kSwordMaxUses);
+
+	ImGui::ProgressBar(static_cast<float>(swordUses_) / static_cast<float>(kSwordMaxUses));
+
+	// 剣の回復状況
+	ImGui::Text("Recovery");
+
+	ImGui::ProgressBar(static_cast<float>(swordRecoveryTimer_) / static_cast<float>(kSwordRecoveryInterval));
+
+	if (swordUses_ >= kSwordMaxUses)
+	{
+		ImGui::Text("Full");
+	}
+	else if (currentWeapon_ == WeaponType::kSword) 
+	{
+		ImGui::Text("Equipped - Recovery Paused");
+	}
+	else
+	{
+		ImGui::Text("Recovering");
+	}
+
+	ImGui::Separator();
+
+	// 盾の使用回数
+	ImGui::Text("Shield : %d / %d", shieldUses_, kShieldMaxUses);
+
+	ImGui::ProgressBar(static_cast<float>(shieldUses_) / static_cast<float>(kShieldMaxUses));
+
+	// 盾の回復状況
+	ImGui::Text("Recovery");
+
+	ImGui::ProgressBar(static_cast<float>(shieldRecoveryTimer_) / static_cast<float>(kShieldRecoveryInterval));
+
+	if (shieldUses_ >= kShieldMaxUses)
+	{
+		ImGui::Text("Full");
+	}
+	else if (currentWeapon_ == WeaponType::kShield)
+	{
+		ImGui::Text("Equipped - Recovery Paused");
+	}
+	else 
+	{
+		ImGui::Text("Recovering");
+	}
+
+	ImGui::End();
+
+#endif
+}
+
+void GameScene::UpdateFieldTiles()
+{
+	// プレイヤーの現在位置を取得
+	const Vector3& position = player_->GetPosition();
+
+	// プレイヤーがいるタイルの座標を計算
+	const int centerTileX = static_cast<int>(std::floor((position.x + kFieldTileSizeX * 0.5f) / kFieldTileSizeX));
+
+	const int centerTileZ = static_cast<int>(std::floor((position.z + kFieldTileSizeZ * 0.5f) / kFieldTileSizeZ));
+
+	// 中心タイルが変化していなければ更新しない
+	if (centerTileX == fieldCenterTileX_ && centerTileZ == fieldCenterTileZ_)
+	{
+		return;
+	}
+
+	// 中心タイルの座標を更新
+	fieldCenterTileX_ = centerTileX;
+	fieldCenterTileZ_ = centerTileZ;
+
+	// プレイヤーの周囲に床タイルを再配置
+	for (int z = 0; z < kFieldTileCountZ; ++z) 
+	{
+		for (int x = 0; x < kFieldTileCountX; ++x)
+		{
+			// 床タイルのワールド変換を取得
+			WorldTransform& transform = fieldWorldTransforms_[z][x];
+
+			// タイルの配置座標を計算
+			const int tileX = fieldCenterTileX_ + x - kFieldTileCountX / 2;
+			const int tileZ = fieldCenterTileZ_ + z - kFieldTileCountZ / 2;
+
+			// 床タイルの位置を更新
+			transform.translation_ = {static_cast<float>(tileX) * kFieldTileSizeX, -0.5f, static_cast<float>(tileZ) * kFieldTileSizeZ};
+
+			// ワールド行列を更新
+			transform.matWorld_ = MakeScaleMatrix(transform.scale_) * MakeRotateXMatrix(transform.rotation_.x) * MakeRotateYMatrix(transform.rotation_.y) * MakeRotateZMatrix(transform.rotation_.z) *
+			                      MakeTranslateMatrix(transform.translation_);
+
+			// GPUへ転送
+			transform.TransferMatrix();
+
+		}
+	}
+}
+
+void GameScene::UpdateWeaponUI()
+{
+	// プレイヤーの現在位置を取得
+	const Vector3& position = player_->GetPosition();
+
+	// 武器UIの配置設定
+	const float kWeaponUISpacing = 3.5f;
+	const float kWeaponUIHeight = 4.0f;
+	const float kWeaponUIOffsetZ = -14.0f;
+
+	// 各武器の現在の使用可能回数
+	const int currentUses[kWeaponUICount] = {crossbowUses_, swordUses_, shieldUses_};
+
+	// 各武器の最大使用回数
+	const int maxUses[kWeaponUICount] = {kCrossbowMaxUses, kSwordMaxUses, kShieldMaxUses};
+
+	// 3種類の武器UIの位置を更新
+	for (int i = 0; i < kWeaponUICount; ++i)
+	{
+		// 背景パネルのワールド変換を取得
+		WorldTransform& transform = weaponUIBaseWorldTransforms_[i];
+
+		// 画面中央を基準とした横方向の位置
+		const float offsetX = static_cast<float>(i - 1) * kWeaponUISpacing;
+
+		// プレイヤーの位置を基準に配置
+		transform.translation_ = {position.x + offsetX, kWeaponUIHeight, position.z + kWeaponUIOffsetZ};
+
+		// 背景パネルのワールド行列を更新
+		transform.matWorld_ = MakeScaleMatrix(transform.scale_) * MakeRotateXMatrix(transform.rotation_.x) * MakeRotateYMatrix(transform.rotation_.y) * MakeRotateZMatrix(transform.rotation_.z) *
+		                      MakeTranslateMatrix(transform.translation_);
+
+		// GPUへ転送
+		transform.TransferMatrix();
+
+		// 武器アイコンのワールド変換を取得
+		WorldTransform& iconTransform = weaponUIIconWorldTransforms_[i];
+
+		// 武器ごとのアイコン位置の調整
+		const Vector3 iconOffsets[kWeaponUICount] =
+		{
+		    {1.5f,  0.5f, -1.4f}, // クロスボウ
+		    {0.1f,  0.5f, 0.2f }, // 剣
+		    {-0.2f, 0.5f, 0.1f }  // 盾
+		};
+
+		// 背景パネルを基準に武器アイコンを配置
+		iconTransform.translation_ = transform.translation_ + iconOffsets[i];
+
+		// 武器アイコンのワールド行列を更新
+		iconTransform.matWorld_ = MakeScaleMatrix(iconTransform.scale_) * MakeRotateXMatrix(iconTransform.rotation_.x) * MakeRotateYMatrix(iconTransform.rotation_.y) *
+		                          MakeRotateZMatrix(iconTransform.rotation_.z) * MakeTranslateMatrix(iconTransform.translation_);
+
+		// GPUへ転送
+		iconTransform.TransferMatrix();
+
+		// 選択枠のワールド変換を取得
+		WorldTransform& frameTransform = weaponUIFrameWorldTransforms_[i];
+
+		// 背景パネルよりもわずかに高い位置に配置
+		frameTransform.translation_ = {transform.translation_.x, transform.translation_.y + 0.1f, transform.translation_.z};
+
+		// 選択枠のワールド行列を更新
+		frameTransform.matWorld_ = MakeScaleMatrix(frameTransform.scale_) * MakeRotateXMatrix(frameTransform.rotation_.x) * MakeRotateYMatrix(frameTransform.rotation_.y) *
+		                           MakeRotateZMatrix(frameTransform.rotation_.z) * MakeTranslateMatrix(frameTransform.translation_);
+
+		// GPUへ転送
+		frameTransform.TransferMatrix();
+
+		// キー番号のワールド変換を取得
+		WorldTransform& keyNumberTransform = weaponUIKeyNumberWorldTransforms_[i];
+
+		// 背景パネルの左上に配置
+		keyNumberTransform.translation_ = {transform.translation_.x - 1.0f, transform.translation_.y + 0.3f, transform.translation_.z + 1.0f};
+
+		// キー番号のワールド行列を更新
+		keyNumberTransform.matWorld_ = MakeScaleMatrix(keyNumberTransform.scale_) * MakeRotateXMatrix(keyNumberTransform.rotation_.x) * MakeRotateYMatrix(keyNumberTransform.rotation_.y) *
+		                               MakeRotateZMatrix(keyNumberTransform.rotation_.z) * MakeTranslateMatrix(keyNumberTransform.translation_);
+
+		// GPUへ転送
+		keyNumberTransform.TransferMatrix();
+
+		// 使用回数の表示文字数
+		int charCount = 0;
+
+		// 現在の使用回数が2桁の場合は十の位を追加
+		if (currentUses[i] >= 10)
+		{
+			weaponUIUsesCharacters_[i][charCount] = currentUses[i] / 10;
+
+			++charCount;
+		}
+
+		// 現在の使用回数の一の位を追加
+		weaponUIUsesCharacters_[i][charCount] = currentUses[i] % 10;
+
+		++charCount;
+
+		// 区切り記号のスラッシュを追加
+		weaponUIUsesCharacters_[i][charCount] = 10;
+
+		++charCount;
+
+		// 最大使用回数が2桁の場合は十の位を追加
+		if (maxUses[i] >= 10)
+		{
+			weaponUIUsesCharacters_[i][charCount] = maxUses[i] / 10;
+
+			++charCount;
+		}
+
+		// 最大使用回数の一の位を追加
+		weaponUIUsesCharacters_[i][charCount] = maxUses[i] % 10;
+
+		++charCount;
+
+		// 表示する文字数を保存
+		weaponUIUsesCharCounts_[i] = charCount;
+
+		// 使用回数の文字間隔
+		const float kUsesCharSpacing = 0.45f;
+
+		// 文字列全体が中央になるように開始位置を計算
+		const float startOffsetX = -static_cast<float>(charCount - 1) * kUsesCharSpacing * 0.5f;
+
+		// 使用回数の各文字の位置を更新
+		for (int j = 0; j < charCount; ++j) 
+		{
+			WorldTransform& usesTransform = weaponUIUsesWorldTransforms_[i][j];
+
+			// スラッシュかどうかを判定
+			const bool isSlash = weaponUIUsesCharacters_[i][j] == 10;
+
+			// スラッシュと数字で回転角度を分ける
+			if (isSlash) 
+			{
+				// スラッシュの大きさを一時的に4倍にする
+				usesTransform.scale_ = {1.3f, 1.3f, 1.3f};
+
+				// 最初に一部が見えていた回転角度に戻す
+				usesTransform.rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+			} 
+			else
+			{
+				// 数字の大きさは維持する
+				usesTransform.scale_ = {0.25f, 0.25f, 0.25f};
+
+				usesTransform.rotation_ = {4.7123890f, 3.1415927f, 0.0f};
+			}
+
+			// 数字をスラッシュよりも手前に表示
+			const float heightOffset = isSlash ? 0.3f : 0.4f;
+
+			// 背景パネルの下部に配置
+			usesTransform.translation_ = 
+			{
+			    transform.translation_.x + startOffsetX + static_cast<float>(j) * kUsesCharSpacing,
+
+			    transform.translation_.y + heightOffset,
+
+			    transform.translation_.z - 0.75f
+			};
+
+			// ワールド行列を更新
+			usesTransform.matWorld_ = MakeScaleMatrix(usesTransform.scale_) * MakeRotateXMatrix(usesTransform.rotation_.x) * MakeRotateYMatrix(usesTransform.rotation_.y) *
+			                          MakeRotateZMatrix(usesTransform.rotation_.z) * MakeTranslateMatrix(usesTransform.translation_);
+
+			// GPUへ転送
+			usesTransform.TransferMatrix();
+
+			// 回復ゲージ背景のワールド変換を取得
+			WorldTransform& recoveryBarBaseTransform = weaponRecoveryBarBaseWorldTransforms_[i];
+
+			// 背景パネルの最下部に配置
+			recoveryBarBaseTransform.translation_ = {transform.translation_.x, transform.translation_.y + 0.6f, transform.translation_.z - 1.2f};
+
+			// ワールド行列を更新
+			recoveryBarBaseTransform.matWorld_ = MakeScaleMatrix(recoveryBarBaseTransform.scale_) * MakeRotateXMatrix(recoveryBarBaseTransform.rotation_.x) *
+			                                     MakeRotateYMatrix(recoveryBarBaseTransform.rotation_.y) * MakeRotateZMatrix(recoveryBarBaseTransform.rotation_.z) *
+			                                     MakeTranslateMatrix(recoveryBarBaseTransform.translation_);
+
+			// GPUへ転送
+			recoveryBarBaseTransform.TransferMatrix();
+
+			// 回復ゲージの進行度
+			float recoveryRate = 0.0f;
+
+			// 武器ごとの回復進行度を求める
+			switch (i)
+			{
+			case 0:
+				// クロスボウ
+				if (crossbowUses_ >= kCrossbowMaxUses)
+				{
+					recoveryRate = 1.0f;
+				}
+				else 
+				{
+					recoveryRate = static_cast<float>(crossbowRecoveryTimer_) / static_cast<float>(kCrossbowRecoveryInterval);
+				}
+				break;
+
+			case 1:
+				// 剣
+				if (swordUses_ >= kSwordMaxUses)
+				{
+					recoveryRate = 1.0f;
+				}
+				else
+				{
+					recoveryRate = static_cast<float>(swordRecoveryTimer_) / static_cast<float>(kSwordRecoveryInterval);
+				}
+				break;
+
+			case 2:
+				// 盾
+				if (shieldUses_ >= kShieldMaxUses) 
+				{
+					recoveryRate = 1.0f;
+				}
+				else
+				{
+					recoveryRate = static_cast<float>(shieldRecoveryTimer_) / static_cast<float>(kShieldRecoveryInterval);
+				}
+				break;
+			}
+
+			// 進行度を0.0～1.0の範囲に制限
+			recoveryRate = std::clamp(recoveryRate, 0.0f, 1.0f);
+
+			// 回復ゲージのワールド変換を取得
+			WorldTransform& recoveryBarTransform = weaponRecoveryBarWorldTransforms_[i];
+
+			// 回復進行度に応じて横幅を変更
+			recoveryBarTransform.scale_ = {recoveryBarBaseTransform.scale_.x * recoveryRate, recoveryBarBaseTransform.scale_.y, recoveryBarBaseTransform.scale_.z};
+
+			// 左端を固定するためのX座標の補正
+			const float recoveryBarOffsetX = recoveryBarBaseTransform.scale_.x * (1.0f - recoveryRate);
+
+			// 回復ゲージの位置を設定
+			recoveryBarTransform.translation_ = {recoveryBarBaseTransform.translation_.x - recoveryBarOffsetX, recoveryBarBaseTransform.translation_.y + 0.1f, recoveryBarBaseTransform.translation_.z};
+
+			// ワールド行列を更新
+			recoveryBarTransform.matWorld_ = MakeScaleMatrix(recoveryBarTransform.scale_) * MakeRotateXMatrix(recoveryBarTransform.rotation_.x) * MakeRotateYMatrix(recoveryBarTransform.rotation_.y) *
+			                                 MakeRotateZMatrix(recoveryBarTransform.rotation_.z) * MakeTranslateMatrix(recoveryBarTransform.translation_);
+
+			// GPUへ転送
+			recoveryBarTransform.TransferMatrix();
+		}
+	}
+}
+
+// ハイスコアの読み込み
+void GameScene::LoadHighScore()
+{
+	// ハイスコアの初期値
+	highScore_ = 0;
+
+	// ファイルを開く
+	std::ifstream file("HighScore.txt");
+
+	// ファイルが存在しない場合
+	if (!file.is_open()) 
+	{
+		return;
+	}
+
+	// ファイルからスコアを読み込む
+	int loadedHighScore = 0;
+
+	// 正常に読み込めた場合
+	if (file >> loadedHighScore)
+	{
+		// 負の数でなければハイスコアに反映
+		if (loadedHighScore >= 0)
+		{
+			highScore_ = loadedHighScore;
+		}
+	}
+}
+
+// ハイスコアの保存
+void GameScene::SaveHighScore()
+{
+	// 保存用のファイルを開く
+	std::ofstream file("HighScore.txt");
+
+	// ファイルを開けなかった場合
+	if (!file.is_open()) 
+	{
+		return;
+	}
+
+	// ハイスコアを書き込む
+	file << highScore_;
+}
+
+// ゲームオーバー状態か取得
+bool GameScene::IsGameOver() const { return player_->GetHP() <= 0; }

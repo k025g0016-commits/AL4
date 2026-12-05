@@ -28,6 +28,25 @@ public:
 	// 剣攻撃の被弾フラグを設定
 	void SetHitBySword(bool isHit) { isHitBySword_ = isHit; }
 
+	// 盾の往路で被弾したかを取得
+	bool IsHitByShieldFlying() const { return isHitByShieldFlying_; }
+
+	// 盾の往路の被弾状態を設定
+	void SetHitByShieldFlying(bool isHit) { isHitByShieldFlying_ = isHit; }
+
+	// 盾の復路で被弾したかを取得
+	bool IsHitByShieldReturning() const { return isHitByShieldReturning_; }
+
+	// 盾の復路の被弾状態を設定
+	void SetHitByShieldReturning(bool isHit) { isHitByShieldReturning_ = isHit; }
+
+	// 盾の被弾状態をリセット
+	void ResetShieldHitFlags() 
+	{
+		isHitByShieldFlying_ = false;
+		isHitByShieldReturning_ = false;
+	}
+
 	// 現在のHPを取得
 	int GetHP() const { return hp_; }
 
@@ -52,6 +71,18 @@ private:
 
 	// ボス本体のワールド変換
 	KamataEngine::WorldTransform worldTransform_;
+
+	// ボス本体の描画色
+	KamataEngine::ObjectColor objectColor_;
+
+	// 被弾時の点滅時間
+	static constexpr int kDamageFlashDuration = 12;
+
+	// 被弾時の点滅間隔
+	static constexpr int kDamageFlashInterval = 3;
+
+	// 被弾時の点滅タイマー
+	int damageFlashTimer_ = 0;
 
 	// クロスボウのモデル
 	KamataEngine::Model* crossbowModel_ = nullptr;
@@ -85,6 +116,12 @@ private:
 
 	// 今回の剣攻撃で被弾したか
 	bool isHitBySword_ = false;
+
+	// 盾の往路で被弾したか
+	bool isHitByShieldFlying_ = false;
+
+	// 盾の復路で被弾したか
+	bool isHitByShieldReturning_ = false;
 
 	// 本体のワールド行列を更新
 	void UpdateWorldTransform();

@@ -5,6 +5,9 @@ using namespace KamataEngine::MathUtility;
 
 void Player::Initialize(Model* model)
 {
+	// 被弾SEを読み込む
+	damageSEHandle_ = Audio::GetInstance()->LoadWave("SE/Damage.wav");
+
 	// モデルを受け取る
 	model_ = model;
 
@@ -16,6 +19,8 @@ void Player::Initialize(Model* model)
 
 	// 無敵時間を初期化
 	invincibleTimer_ = 0;
+
+	isSwordStepInvincible_ = false;
 
 	// プレイヤーの初期位置
 	worldTransform_.translation_ = {0.0f, 0.0f, 2.0f};
@@ -95,16 +100,22 @@ void Player::SetRotationY(float rotationY)
 	worldTransform_.rotation_.y = rotationY;
 }
 
-void Player::OnDamage()
+void Player::OnDamage() 
 {
 	// HPが0、または無敵時間中ならダメージを受けない
-	if (hp_ <= 0 || IsInvincible())
+	if (hp_ <= 0 || IsInvincible()) 
 	{
 		return;
 	}
 
 	// HPを1減らす
 	--hp_;
+
+	// 生存している場合のみ被弾SEを再生
+	if (hp_ > 0)
+	{
+		Audio::GetInstance()->PlayWave(damageSEHandle_, false, 0.6f);
+	}
 
 	// ダメージ後の無敵時間を設定
 	invincibleTimer_ = kInvincibleTime;
@@ -133,6 +144,8 @@ void Player::Reset()
 
 	// 無敵時間をリセット
 	invincibleTimer_ = 0;
+
+	isSwordStepInvincible_ = false;
 
 	// プレイヤーを初期位置に戻す
 	worldTransform_.translation_ = {0.0f, 0.0f, 0.0f};

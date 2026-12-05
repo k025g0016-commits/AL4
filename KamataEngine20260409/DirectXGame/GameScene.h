@@ -10,6 +10,9 @@
 #include "HealItem.h"
 #include "ShieldShockwave.h"
 #include "BossEnemy.h"
+#include "ShieldEnemy.h"
+#include "MagicEnemy.h"
+#include "MagicBall.h"
 
 // プレイヤーが使用する武器の種類
 enum class WeaponType
@@ -35,6 +38,18 @@ public:
 	// 終了処理
 	~GameScene();
 
+	// タイトル画面に戻る要求があるか取得
+	bool IsBackToTitleRequested() const { return isBackToTitleRequested_; }
+
+	// リトライ要求があるか取得
+	bool IsRetryRequested() const { return isRetryRequested_; }
+
+	// ゲームオーバー状態か取得
+	bool IsGameOver() const;
+
+	// 新しくゲームを開始するための初期化
+	void ResetGame() { Retry(); }
+
 private:
 	// 真上視点のカメラ
 	KamataEngine::Camera camera_;
@@ -42,8 +57,23 @@ private:
 	// 仮フィールドのモデル
 	KamataEngine::Model* fieldModel_ = nullptr;
 
-	// 仮フィールドのワールド変換
-	KamataEngine::WorldTransform fieldWorldTransform_;
+	// 床タイルの配置枚数
+	static constexpr int kFieldTileCountX = 7;
+	static constexpr int kFieldTileCountZ = 7;
+
+	// 床タイル1枚の大きさ（仮設定）
+	static constexpr float kFieldTileSizeX = 10.0f;
+	static constexpr float kFieldTileSizeZ = 10.0f;
+
+	// 床タイルのワールド変換
+	KamataEngine::WorldTransform fieldWorldTransforms_[kFieldTileCountZ][kFieldTileCountX];
+
+	// 現在の床配置の中心となるタイル座標
+	int fieldCenterTileX_ = 0;
+	int fieldCenterTileZ_ = 0;
+
+	// プレイヤーの位置に応じて床を再配置する
+	void UpdateFieldTiles();
 
 	// プレイヤーのモデル
 	KamataEngine::Model* playerModel_ = nullptr;
@@ -75,6 +105,27 @@ private:
 	// ボスのリスト
 	std::list<BossEnemy*> bossEnemies_;
 
+	// 高速・突進型の敵のモデル
+	KamataEngine::Model* shieldEnemyModel_ = nullptr;
+
+	// 高速・突進型の敵を管理するリスト
+	std::list<ShieldEnemy*> shieldEnemies_;
+
+	// 魔法型の敵の本体モデル
+	KamataEngine::Model* magicEnemyModel_ = nullptr;
+
+	// 魔法型の敵が装備する杖のモデル
+	KamataEngine::Model* magicLodModel_ = nullptr;
+
+	// 魔法型の敵のリスト
+	std::list<MagicEnemy*> magicEnemies_;
+
+	// 魔法弾のモデル
+	KamataEngine::Model* magicBallModel_ = nullptr;
+
+	// 魔法弾のリスト
+	std::list<MagicBall*> magicBalls_;
+
 	// 複数の遠距離型の敵を管理
 	std::list<ArrowEnemy*> arrowEnemies_;
 
@@ -87,11 +138,32 @@ private:
 	// 現在のスコア
 	int score_ = 0;
 
+	// ハイスコア
+	int highScore_ = 0;
+
+	// 今回のプレイでハイスコアを更新したか
+	bool isNewRecord_ = false;
+
+	// ハイスコアの読み込み
+	void LoadHighScore();
+
+	// ハイスコアの保存
+	void SaveHighScore();
+
 	// 通常型の敵を倒した際の獲得スコア
 	static constexpr int kNormalEnemyScore = 100;
 
 	// 遠距離型の敵を倒した際の獲得スコア
 	static constexpr int kArrowEnemyScore = 150;
+
+	// ボスを倒した際の獲得スコア
+	static constexpr int kBossEnemyScore = 1000;
+
+	// 高速・突進型の敵の撃破スコア
+	static constexpr int kShieldEnemyScore = 125;
+	
+	// 魔法型の敵の撃破スコア
+	static constexpr int kMagicEnemyScore = 250;
 
 	// 生存時間ボーナスの発生間隔（秒）
 	static constexpr int kSurvivalBonusInterval = 30;
@@ -177,6 +249,45 @@ private:
 	// 遠距離型の敵の出現タイマー
 	int arrowEnemySpawnTimer_ = 0;
 
+	// ボスの出現間隔（180秒）
+	static constexpr int kBossEnemySpawnInterval = 90 * 60;
+
+	// ボスの出現距離
+	static constexpr float kBossEnemySpawnDistance = 20.0f;
+
+	// ボスの出現タイマー
+	int bossEnemySpawnTimer_ = 0;
+
+	// 高速・突進型の敵の初期出現間隔（15秒）
+	static constexpr int kShieldEnemySpawnInterval = 900;
+
+	// 高速・突進型の敵の最短出現間隔（1秒）
+	static constexpr int kShieldEnemyMinSpawnInterval = 60;
+
+	// 出現間隔の短縮量（2秒）
+	static constexpr int kShieldEnemySpawnIntervalReduction = 120;
+
+	// 難易度が上昇する間隔（30秒）
+	static constexpr int kShieldEnemyDifficultyInterval = 30;
+
+	// 高速・突進型の敵の出現タイマー
+	int shieldEnemySpawnTimer_ = 0;
+
+	// 魔法型の敵の初期出現間隔（20秒）
+	static constexpr int kMagicEnemySpawnInterval = 1200;
+
+	// 魔法型の敵の最短出現間隔（5秒）
+	static constexpr int kMagicEnemyMinSpawnInterval = 300;
+
+	// 出現間隔の短縮量（2秒）
+	static constexpr int kMagicEnemySpawnIntervalReduction = 120;
+
+	// 難易度上昇間隔（30秒）
+	static constexpr int kMagicEnemyDifficultyInterval = 30;
+
+	// 魔法型の敵の出現タイマー
+	int magicEnemySpawnTimer_ = 0;
+
 	// 敵とプレイヤーが接触しているか
 	bool isPlayerColliding_ = false;
 
@@ -228,11 +339,83 @@ private:
 	// ゲームを初期状態に戻す
 	void Retry();
 
+	// タイトル画面に戻る要求フラグ
+	bool isBackToTitleRequested_ = false;
+
+	// リトライ要求フラグ
+	bool isRetryRequested_ = false;
+
 	// リトライ案内表示用モデル
 	KamataEngine::Model* retryModel_ = nullptr;
 
 	// リトライ案内表示用ワールドトランスフォーム
 	KamataEngine::WorldTransform retryWorldTransform_;
+
+	// 最終スコアの文字モデル
+	KamataEngine::Model* finalScoreWordModel_ = nullptr;
+
+	// 最終スコアの文字のワールド変換
+	KamataEngine::WorldTransform finalScoreWordWorldTransform_;
+
+	// 最終スコアの数字の最大桁数
+	static constexpr int kFinalScoreDigits = 8;
+
+	// 最終スコアの数字のワールド変換
+	KamataEngine::WorldTransform finalScoreNumberWorldTransforms_[kFinalScoreDigits];
+
+	// 最終スコアの数字を格納する配列
+	int finalScoreDigits_[kFinalScoreDigits] = {};
+
+	// 最終スコアの表示桁数
+	int finalScoreDigitCount_ = 1;
+
+	// ハイスコアの文字モデル
+	KamataEngine::Model* highScoreWordModel_ = nullptr;
+
+	// ハイスコアの文字のワールド変換
+	KamataEngine::WorldTransform highScoreWordWorldTransform_;
+
+	// ハイスコアの最大表示桁数
+	static constexpr int kHighScoreDigits = 8;
+
+	// ハイスコアの数字のワールド変換
+	KamataEngine::WorldTransform highScoreNumberWorldTransforms_[kHighScoreDigits];
+
+	// ハイスコアの数字を格納する配列
+	int highScoreDigits_[kHighScoreDigits] = {};
+
+	// ハイスコアの表示桁数
+	int highScoreDigitCount_ = 1;
+
+	// ハイスコア更新時の文字モデル
+	KamataEngine::Model* newRecordModel_ = nullptr;
+
+	// ハイスコア更新時の文字のワールド変換
+	KamataEngine::WorldTransform newRecordWorldTransform_;
+
+	// タイトルに戻るための操作案内モデル
+	KamataEngine::Model* backTitleWordModel_ = nullptr;
+
+	// タイトルに戻るための操作案内のワールド変換
+	KamataEngine::WorldTransform backTitleWordWorldTransform_;
+
+	// ゲームオーバー画面の背景モデル
+	KamataEngine::Model* gameOverBackgroundModel_ = nullptr;
+
+	// ゲームオーバー画面の背景のワールド変換
+	KamataEngine::WorldTransform gameOverBackgroundWorldTransform_;
+
+	// クロスボウの発射SEのハンドル
+	uint32_t shotSEHandle_ = 0;
+
+	// 剣攻撃・盾投擲SEのハンドル
+	uint32_t swingSEHandle_ = 0;
+
+	// 武器切り替えSEのハンドル
+	uint32_t weaponSelectSEHandle_ = 0;
+
+	// 敵撃破SEのハンドル
+	uint32_t enemyDefeatSEHandle_ = 0;
 
 	// 現在選択している武器
 	WeaponType currentWeapon_ = WeaponType::kCrossbow;
@@ -281,6 +464,12 @@ private:
 
 	// 剣の踏み込み距離
 	static constexpr float kSwordStepDistance = 5.0f;
+
+	// 剣の踏み込み攻撃の半径
+	static constexpr float kSwordStepAttackRadius = 1.0f;
+
+	// 剣の踏み込み攻撃の当たり判定
+	void CheckSwordStepCollision(const KamataEngine::Vector3& startPosition, const KamataEngine::Vector3& endPosition);
 
 	// 剣の踏み込み時間（フレーム）
 	static constexpr int kSwordStepDuration = 4;
@@ -353,4 +542,81 @@ private:
 	static constexpr int kShieldDamage = 2;
 	static constexpr int kShieldShockwaveDamage = 3;
 
+	// 各武器の最大使用回数
+	static constexpr int kCrossbowMaxUses = 10;
+	static constexpr int kSwordMaxUses = 5;
+	static constexpr int kShieldMaxUses = 3;
+
+	// 各武器の現在の使用可能回数
+	int crossbowUses_ = kCrossbowMaxUses;
+	int swordUses_ = kSwordMaxUses;
+	int shieldUses_ = kShieldMaxUses;
+
+	// 各武器の使用回数が1回復するまでの時間
+	// 60FPSを基準とする
+	static constexpr int kCrossbowRecoveryInterval = 48;
+	static constexpr int kSwordRecoveryInterval = 72;
+	static constexpr int kShieldRecoveryInterval = 120;
+
+	// 各武器の使用回数の回復タイマー
+	int crossbowRecoveryTimer_ = 0;
+	int swordRecoveryTimer_ = 0;
+	int shieldRecoveryTimer_ = 0;
+
+	// 非装備中の武器の使用回数を回復する
+	void UpdateWeaponRecovery();
+
+	// 武器の使用回数確認用UI
+	void DrawWeaponDebugUI();
+
+	// 武器UIの表示数
+	static constexpr int kWeaponUICount = 3;
+
+	// 武器UIの背景パネルモデル
+	KamataEngine::Model* weaponUIBaseModel_ = nullptr;
+
+	// 武器UIの背景パネルのワールド変換
+	KamataEngine::WorldTransform weaponUIBaseWorldTransforms_[kWeaponUICount];
+
+	// 武器UIのアイコン用ワールド変換
+	KamataEngine::WorldTransform weaponUIIconWorldTransforms_[kWeaponUICount];
+
+	// 武器UIの選択枠モデル
+	KamataEngine::Model* weaponUIFrameModel_ = nullptr;
+
+	// 武器UIの選択枠のワールド変換
+	KamataEngine::WorldTransform weaponUIFrameWorldTransforms_[kWeaponUICount];
+
+	// 武器UIのキー番号用ワールド変換
+	KamataEngine::WorldTransform weaponUIKeyNumberWorldTransforms_[kWeaponUICount];
+
+	// 使用回数の区切り記号モデル
+	KamataEngine::Model* slashModel_ = nullptr;
+
+	// 使用回数の最大表示文字数（10/10）
+	static constexpr int kWeaponUIUsesMaxChars = 5;
+
+	// 使用回数表示用のワールド変換
+	KamataEngine::WorldTransform weaponUIUsesWorldTransforms_[kWeaponUICount][kWeaponUIUsesMaxChars];
+
+	// 表示する文字の番号（0～9は数字、10はスラッシュ）
+	int weaponUIUsesCharacters_[kWeaponUICount][kWeaponUIUsesMaxChars] = {};
+
+	// 武器ごとの表示文字数
+	int weaponUIUsesCharCounts_[kWeaponUICount] = {};
+
+	// 武器の回復ゲージ用モデル
+	KamataEngine::Model* weaponRecoveryBarModel_ = nullptr;
+
+	// 武器の回復ゲージ背景用モデル
+	KamataEngine::Model* weaponRecoveryBarBaseModel_ = nullptr;
+
+	// 回復ゲージのワールド変換
+	KamataEngine::WorldTransform weaponRecoveryBarWorldTransforms_[kWeaponUICount];
+
+	// 回復ゲージ背景のワールド変換
+	KamataEngine::WorldTransform weaponRecoveryBarBaseWorldTransforms_[kWeaponUICount];
+
+	// 武器UIの位置を更新する
+	void UpdateWeaponUI();
 };

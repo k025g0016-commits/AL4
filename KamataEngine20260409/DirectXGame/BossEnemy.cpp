@@ -14,6 +14,15 @@ void BossEnemy::Initialize(Model* model, Model* crossbowModel, const Vector3& po
 	// 本体のワールド変換を初期化
 	worldTransform_.Initialize();
 
+	// 描画色を初期化
+	objectColor_.Initialize();
+
+	// 通常時の描画色を設定
+	objectColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
+
+	// 被弾時の点滅タイマーを初期化
+	damageFlashTimer_ = 0;
+
 	// 初期位置
 	worldTransform_.translation_ = position;
 
@@ -37,6 +46,12 @@ void BossEnemy::Initialize(Model* model, Model* crossbowModel, const Vector3& po
 
 	// 死亡フラグを初期化
 	isDead_ = false;
+	
+	// 剣攻撃の被弾フラグを初期化
+	isHitBySword_ = false;
+
+	// 盾の被弾状態を初期化
+	ResetShieldHitFlags();
 
 	// ワールド行列を更新
 	UpdateWorldTransform();
@@ -50,6 +65,12 @@ void BossEnemy::Update(const Vector3& playerPosition)
 	if (isDead_) 
 	{
 		return;
+	}
+
+	// 被弾時の点滅タイマーを更新
+	if (damageFlashTimer_ > 0)
+	{
+		--damageFlashTimer_;
 	}
 
 	// プレイヤーへの方向を求める
@@ -101,6 +122,9 @@ void BossEnemy::OnDamage(int damage)
 	// HPを減少させる
 	hp_ -= damage;
 
+	// 被弾時の点滅を開始
+	damageFlashTimer_ = kDamageFlashDuration;
+
 	// HPが0以下になったら死亡
 	if (hp_ <= 0)
 	{
@@ -119,9 +143,24 @@ void BossEnemy::Draw(const Camera& camera)
 	}
 
 	// ボス本体を描画
-	if (model_) 
+	if (model_)
 	{
-		model_->Draw(worldTransform_, camera);
+		// 点滅中に赤色で表示するか判定
+		const bool isRedFlash = damageFlashTimer_ > 0 && ((kDamageFlashDuration - damageFlashTimer_) / kDamageFlashInterval) % 2 == 0;
+
+		if (isRedFlash)
+		{
+			// 被弾時の赤色
+			objectColor_.SetColor({1.0f, 0.0f, 0.0f, 1.0f});
+		}
+		else 
+		{
+			// 通常時の色
+			objectColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
+		}
+
+		// 描画色を指定して本体を描画
+		model_->Draw(worldTransform_, camera, &objectColor_);
 	}
 
 	// クロスボウを描画
