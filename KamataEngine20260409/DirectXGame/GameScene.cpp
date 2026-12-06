@@ -25,6 +25,9 @@ void GameScene::Initialize()
 	// 敵撃破SEを読み込む
 	enemyDefeatSEHandle_ = Audio::GetInstance()->LoadWave("SE/EnemyDefeat.wav");
 
+	// 回復アイテム取得SEを読み込む
+	healSEHandle_ = Audio::GetInstance()->LoadWave("SE/Heal.wav");
+
 	// カメラの初期化
 	camera_.Initialize();
 
@@ -504,6 +507,12 @@ void GameScene::Initialize()
 	// ボスの出現タイマーを初期化
 	bossEnemySpawnTimer_ = 0;
 
+	// ボスの累計出現回数を初期化
+	bossSpawnCount_ = 0;
+
+	// 敵の累計HP増加量を初期化
+	enemyHPBonus_ = 0;
+
 	// 魔法型の敵の出現タイマーを初期化
 	magicEnemySpawnTimer_ = 0;
 
@@ -682,8 +691,28 @@ void GameScene::Update()
 		// 踏み込み経過時間をリセット
 		swordStepTimer_ = 0;
 
-		// 新しい剣攻撃を開始するので被弾フラグをリセット
-		for (BossEnemy* bossEnemy : bossEnemies_)
+	    // 新しい剣攻撃を開始するので被弾フラグをリセット
+		for (Enemy* enemy : enemies_) 
+		{
+			enemy->SetHitBySword(false);
+		}
+
+		for (ArrowEnemy* arrowEnemy : arrowEnemies_)
+		{
+			arrowEnemy->SetHitBySword(false);
+		}
+
+		for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+		{
+			shieldEnemy->SetHitBySword(false);
+		}
+
+		for (MagicEnemy* magicEnemy : magicEnemies_) 
+		{
+			magicEnemy->SetHitBySword(false);
+		}
+
+		for (BossEnemy* bossEnemy : bossEnemies_) 
 		{
 			bossEnemy->SetHitBySword(false);
 		}
@@ -797,10 +826,13 @@ void GameScene::Update()
 		const float radius = player_->GetRadius() + healItem->GetRadius();
 
 		// 円同士が重なっていたら取得
-		if (distanceSquared <= radius * radius)
+		if (distanceSquared <= radius * radius) 
 		{
 			// プレイヤーのHPを1回復
 			player_->Heal();
+
+			// 回復アイテム取得SEを再生
+			Audio::GetInstance()->PlayWave(healSEHandle_, false, 0.6f);
 
 			// 回復アイテムを取得済みにする
 			healItem->SetDead();
@@ -940,6 +972,26 @@ void GameScene::Update()
 				Audio::GetInstance()->PlayWave(swingSEHandle_, false, 0.6f);
 
 				// 新しい盾攻撃を開始するので被弾状態をリセット
+				for (Enemy* enemy : enemies_)
+				{
+					enemy->ResetShieldHitFlags();
+				}
+
+				for (ArrowEnemy* arrowEnemy : arrowEnemies_)
+				{
+					arrowEnemy->ResetShieldHitFlags();
+				}
+
+				for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+				{
+					shieldEnemy->ResetShieldHitFlags();
+				}
+
+				for (MagicEnemy* magicEnemy : magicEnemies_) 
+				{
+					magicEnemy->ResetShieldHitFlags();
+				}
+
 				for (BossEnemy* bossEnemy : bossEnemies_)
 				{
 					bossEnemy->ResetShieldHitFlags();
@@ -1032,10 +1084,22 @@ void GameScene::Update()
 		const Vector3& shieldPosition = shieldWorldTransform_.translation_;
 
 		// すべての通常型の敵を確認
-		for (Enemy* enemy : enemies_) 
+		for (Enemy* enemy : enemies_)
 		{
 			// 倒された敵は判定しない
 			if (enemy->IsDead())
+			{
+				continue;
+			}
+
+			// 往路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kFlying && enemy->IsHitByShieldFlying())
+			{
+				continue;
+			}
+
+			// 帰路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kReturning && enemy->IsHitByShieldReturning())
 			{
 				continue;
 			}
@@ -1053,27 +1117,51 @@ void GameScene::Update()
 			const float radius = kShieldAttackRadius + enemy->GetRadius();
 
 			// 円同士が重なっていたら命中
-			if (distanceSquared <= radius * radius) 
+			if (distanceSquared <= radius * radius)
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(enemy->GetPosition());
+				// 盾の状態に応じて被弾フラグを設定
+				if (shieldState_ == ShieldState::kFlying)
+				{
+					enemy->SetHitByShieldFlying(true);
+				} else if (shieldState_ == ShieldState::kReturning) 
+				{
+					enemy->SetHitByShieldReturning(true);
+				}
 
-				// 敵を倒す
-				enemy->SetDead();
+				// 敵にダメージを与える
+				enemy->OnDamage(kShieldDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (enemy->IsDead())
+				{
+					SpawnDeathParticles(enemy->GetPosition());
+				}
 
 				// 盾は消滅させず、そのまま飛び続ける
 			}
 		}
 		// すべての遠距離型の敵を確認
-		for (ArrowEnemy* arrowEnemy : arrowEnemies_) 
+		for (ArrowEnemy* arrowEnemy : arrowEnemies_)
 		{
 			// 倒された敵は判定しない
-			if (arrowEnemy->IsDead())
+			if (arrowEnemy->IsDead()) 
 			{
 				continue;
 			}
 
-			// 遠距離型の敵の位置を取得
+			// 往路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kFlying && arrowEnemy->IsHitByShieldFlying())
+			{
+				continue;
+			}
+
+			// 帰路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kReturning && arrowEnemy->IsHitByShieldReturning())
+			{
+				continue;
+			}
+
+			// 敵の位置を取得
 			const Vector3& enemyPosition = arrowEnemy->GetPosition();
 
 			// XZ平面上の距離を計算
@@ -1082,19 +1170,30 @@ void GameScene::Update()
 
 			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
 
-			// 盾と遠距離型の敵の当たり判定半径の合計
+			// 当たり判定半径の合計
 			const float radius = kShieldAttackRadius + arrowEnemy->GetRadius();
 
-			// 円同士が重なっていたら命中
-			if (distanceSquared <= radius * radius)
+			// 盾が敵に命中した場合
+			if (distanceSquared <= radius * radius) 
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(arrowEnemy->GetPosition());
+				// 盾の状態に応じて被弾フラグを設定
+				if (shieldState_ == ShieldState::kFlying)
+				{
+					arrowEnemy->SetHitByShieldFlying(true);
+				}
+				else if (shieldState_ == ShieldState::kReturning)
+				{
+					arrowEnemy->SetHitByShieldReturning(true);
+				}
 
-				// 遠距離型の敵を倒す
-				arrowEnemy->SetDead();
+				// 敵にダメージを与える
+				arrowEnemy->OnDamage(kShieldDamage);
 
-				// 盾は消滅させず、そのまま飛び続ける
+				// 撃破した場合のみパーティクルを生成
+				if (arrowEnemy->IsDead())
+				{
+					SpawnDeathParticles(arrowEnemy->GetPosition());
+				}
 			}
 		}
 
@@ -1178,12 +1277,23 @@ void GameScene::Update()
 				continue;
 			}
 
+			// 往路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kFlying && shieldEnemy->IsHitByShieldFlying())
+			{
+				continue;
+			}
+
+			// 帰路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kReturning && shieldEnemy->IsHitByShieldReturning())
+			{
+				continue;
+			}
+
 			// 敵の位置を取得
 			const Vector3& enemyPosition = shieldEnemy->GetPosition();
 
 			// XZ平面上の距離を計算
 			const float distanceX = shieldPosition.x - enemyPosition.x;
-
 			const float distanceZ = shieldPosition.z - enemyPosition.z;
 
 			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
@@ -1194,36 +1304,81 @@ void GameScene::Update()
 			// 盾が敵に命中した場合
 			if (distanceSquared <= radius * radius)
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(shieldEnemy->GetPosition());
+				// 盾の状態に応じて被弾フラグを設定
+				if (shieldState_ == ShieldState::kFlying)
+				{
+					shieldEnemy->SetHitByShieldFlying(true);
+				}
+				else if (shieldState_ == ShieldState::kReturning)
+				{
+					shieldEnemy->SetHitByShieldReturning(true);
+				}
 
-				// 敵を倒す
-				shieldEnemy->SetDead();
+				// 敵にダメージを与える
+				shieldEnemy->OnDamage(kShieldDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (shieldEnemy->IsDead())
+				{
+					SpawnDeathParticles(shieldEnemy->GetPosition());
+				}
 			}
 		}
 
 		// 盾と魔法型の敵の当たり判定
 		for (MagicEnemy* magicEnemy : magicEnemies_)
 		{
+			// 倒された敵は判定しない
 			if (magicEnemy->IsDead())
 			{
 				continue;
 			}
 
+			// 往路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kFlying && magicEnemy->IsHitByShieldFlying())
+			{
+				continue;
+			}
+
+			// 帰路で既にダメージを与えた敵は判定しない
+			if (shieldState_ == ShieldState::kReturning && magicEnemy->IsHitByShieldReturning()) 
+			{
+				continue;
+			}
+
+			// 敵の位置を取得
 			const Vector3& enemyPosition = magicEnemy->GetPosition();
 
+			// XZ平面上の距離を計算
 			const float distanceX = shieldPosition.x - enemyPosition.x;
-
 			const float distanceZ = shieldPosition.z - enemyPosition.z;
 
 			const float distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
 
+			// 当たり判定半径の合計
 			const float radius = kShieldAttackRadius + magicEnemy->GetRadius();
 
+			// 盾が敵に命中した場合
 			if (distanceSquared <= radius * radius)
 			{
-				SpawnDeathParticles(magicEnemy->GetPosition());
-				magicEnemy->SetDead();
+				// 盾の状態に応じて被弾フラグを設定
+				if (shieldState_ == ShieldState::kFlying) 
+				{
+					magicEnemy->SetHitByShieldFlying(true);
+				}
+				else if (shieldState_ == ShieldState::kReturning)
+				{
+					magicEnemy->SetHitByShieldReturning(true);
+				}
+
+				// 敵にダメージを与える
+				magicEnemy->OnDamage(kShieldDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (magicEnemy->IsDead())
+				{
+					SpawnDeathParticles(magicEnemy->GetPosition());
+				}
 			}
 		}
 	}
@@ -1440,11 +1595,39 @@ void GameScene::Update()
 
 	hpBarFrameWorldTransform_.TransferMatrix();
 
+	// 現在の生存時間を秒単位で取得
+	const int waveSurvivalSeconds = survivalFrameCount_ / 60;
+
+	// 90秒周期で敵の出現頻度を変化させる
+	const int waveTime = waveSurvivalSeconds % 90;
+
+	// 出現間隔の倍率
+	float spawnIntervalMultiplier = 1.0f;
+
+	if (waveTime >= 80 || (waveSurvivalSeconds >= 90 && waveTime < 10))
+	{
+		// 激戦：ボス出現の前後10秒間
+		spawnIntervalMultiplier = 0.7f;
+	}
+	else if (waveTime < 40)
+	{
+		// 小休止
+		spawnIntervalMultiplier = 2.5f;
+	}
+	else 
+	{
+		// 通常
+		spawnIntervalMultiplier = 1.0f;
+	}
+
+	// 現在の通常型の敵の出現間隔
+	const int currentEnemySpawnInterval = static_cast<int>(kEnemySpawnInterval * spawnIntervalMultiplier);
+
 	// 敵の出現タイマーを進める
 	enemySpawnTimer_++;
 
 	// 一定時間が経過したら敵を生成
-	if (enemySpawnTimer_ >= kEnemySpawnInterval) 
+	if (enemySpawnTimer_ >= currentEnemySpawnInterval)
 	{
 		// タイマーをリセット
 		enemySpawnTimer_ = 0;
@@ -1465,6 +1648,9 @@ void GameScene::Update()
 		Enemy* enemy = new Enemy();
 		enemy->Initialize(enemyModel_, spawnPosition);
 
+		// 累計HP増加量を適用
+		enemy->AddHP(enemyHPBonus_);
+
 		// 敵をリストに追加
 		enemies_.push_back(enemy);
 	}
@@ -1483,6 +1669,9 @@ void GameScene::Update()
 	{
 		currentArrowEnemySpawnInterval = kArrowEnemyMinSpawnInterval;
 	}
+
+	// 出現頻度の波を適用
+	currentArrowEnemySpawnInterval = static_cast<int>(currentArrowEnemySpawnInterval * spawnIntervalMultiplier);
 
 	// 遠距離型の敵の出現タイマーを進める
 	++arrowEnemySpawnTimer_;
@@ -1511,6 +1700,9 @@ void GameScene::Update()
 		// 遠距離型の敵を初期化
 		arrowEnemy->Initialize(arrowEnemyModel_, enemyBowModel_, spawnPosition);
 
+		// 累計HP増加量を適用
+		arrowEnemy->AddHP(enemyHPBonus_);
+
 		// 遠距離型の敵をリストに追加
 		arrowEnemies_.push_back(arrowEnemy);
 	}
@@ -1526,6 +1718,9 @@ void GameScene::Update()
 	{
 		currentShieldEnemySpawnInterval = kShieldEnemyMinSpawnInterval;
 	}
+
+	// 出現頻度の波を適用
+	currentShieldEnemySpawnInterval = static_cast<int>(currentShieldEnemySpawnInterval * spawnIntervalMultiplier);
 
 	// 出現タイマーを進める
 	++shieldEnemySpawnTimer_;
@@ -1553,6 +1748,9 @@ void GameScene::Update()
 
 		shieldEnemy->Initialize(shieldEnemyModel_, spawnPosition);
 
+		// 累計HP増加量を適用
+		shieldEnemy->AddHP(enemyHPBonus_);
+
 		shieldEnemies_.push_back(shieldEnemy);
 	}
 
@@ -1567,6 +1765,9 @@ void GameScene::Update()
 	{
 		currentMagicEnemySpawnInterval = kMagicEnemyMinSpawnInterval;
 	}
+
+	// 出現頻度の波を適用
+	currentMagicEnemySpawnInterval = static_cast<int>(currentMagicEnemySpawnInterval * spawnIntervalMultiplier);
 
 	// 出現タイマーを進める
 	++magicEnemySpawnTimer_;
@@ -1601,6 +1802,9 @@ void GameScene::Update()
 		// 魔法型の敵を初期化
 		magicEnemy->Initialize(magicEnemyModel_, magicLodModel_, spawnPosition);
 
+		// 累計HP増加量を適用
+		magicEnemy->AddHP(enemyHPBonus_);
+
 		// リストに追加
 		magicEnemies_.push_back(magicEnemy);
 	}
@@ -1613,6 +1817,16 @@ void GameScene::Update()
 	{
 		// 出現タイマーをリセット
 		bossEnemySpawnTimer_ = 0;
+
+		// ボスの累計出現回数を増やす
+		++bossSpawnCount_;
+
+		// 二体目以降のボスが出現する場合
+		if (bossSpawnCount_ >= 2)
+		{
+			// 出現済みの全種類の敵のHPを増加させる
+			IncreaseAllEnemyHP();
+		}
 
 		// 乱数生成器
 		static std::random_device randomDevice;
@@ -1636,6 +1850,9 @@ void GameScene::Update()
 		BossEnemy* bossEnemy = new BossEnemy();
 
 		bossEnemy->Initialize(bossEnemyModel_, crossbowModel_, spawnPosition);
+
+		// 累計HP増加量を適用
+		bossEnemy->AddHP(enemyHPBonus_);
 
 		// ボスのリストに追加
 		bossEnemies_.push_back(bossEnemy);
@@ -2106,8 +2323,8 @@ void GameScene::Update()
 		// すべての敵を確認
 		for (Enemy* enemy : enemies_) 
 		{
-			// 倒されている敵は判定しない
-			if (enemy->IsDead()) 
+			// 倒されている敵や今回の剣攻撃で被弾済みの敵は判定しない
+			if (enemy->IsDead() || enemy->IsHitBySword())
 			{
 				continue;
 			}
@@ -2130,13 +2347,20 @@ void GameScene::Update()
 			}
 
 			// 敵がプレイヤーとほぼ同じ位置なら命中
-			if (distanceSquared <= 0.0001f)
+			if (distanceSquared <= 0.0001f) 
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(enemy->GetPosition());
+				// 被弾フラグを設定
+				enemy->SetHitBySword(true);
 
-				// 敵を倒す
-				enemy->SetDead();
+				// ダメージを与える
+				enemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (enemy->IsDead())
+				{
+					SpawnDeathParticles(enemy->GetPosition());
+				}
+
 				continue;
 			}
 
@@ -2149,14 +2373,20 @@ void GameScene::Update()
 			// 内積で正面方向との角度を判定
 			const float dot = forward.x * dirX + forward.z * dirZ;
 
-			            // 扇形の範囲内なら敵を倒す
-			if (dot >= cosHalfAngle)
+			// 扇形の範囲内ならダメージを与える
+			if (dot >= cosHalfAngle) 
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(enemy->GetPosition());
+				// 被弾フラグを設定
+				enemy->SetHitBySword(true);
 
-				// 敵を倒す
-				enemy->SetDead();
+				// ダメージを与える
+				enemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (enemy->IsDead())
+				{
+					SpawnDeathParticles(enemy->GetPosition());
+				}
 			}
 		}
 
@@ -2164,7 +2394,7 @@ void GameScene::Update()
 		for (ArrowEnemy* arrowEnemy : arrowEnemies_) 
 		{
 			// 倒された敵は判定しない
-			if (arrowEnemy->IsDead()) 
+			if (arrowEnemy->IsDead() || arrowEnemy->IsHitBySword()) 
 			{
 				continue;
 			}
@@ -2189,8 +2419,17 @@ void GameScene::Update()
 			// 敵がプレイヤーとほぼ同じ位置なら命中
 			if (distanceSquared <= 0.0001f) 
 			{
-				SpawnDeathParticles(arrowEnemy->GetPosition());
-				arrowEnemy->SetDead();
+				// 剣による被弾状態を記録
+				arrowEnemy->SetHitBySword(true);
+
+				// 敵にダメージを与える
+				arrowEnemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (arrowEnemy->IsDead()) 
+				{
+					SpawnDeathParticles(arrowEnemy->GetPosition());
+				}
 				continue;
 			}
 
@@ -2206,11 +2445,17 @@ void GameScene::Update()
 			// 扇形の範囲内なら敵を倒す
 			if (dot >= cosHalfAngle)
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(arrowEnemy->GetPosition());
+				// 剣による被弾状態を記録
+				arrowEnemy->SetHitBySword(true);
 
-				// 遠距離型の敵を倒す
-				arrowEnemy->SetDead();
+				// 敵にダメージを与える
+				arrowEnemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (arrowEnemy->IsDead())
+				{
+					SpawnDeathParticles(arrowEnemy->GetPosition());
+				}
 			}
 		}
 
@@ -2284,7 +2529,7 @@ void GameScene::Update()
 		for (ShieldEnemy* shieldEnemy : shieldEnemies_)
 		{
 			// 倒された敵は判定しない
-			if (shieldEnemy->IsDead())
+			if (shieldEnemy->IsDead() || shieldEnemy->IsHitBySword()) 
 			{
 				continue;
 			}
@@ -2332,18 +2577,24 @@ void GameScene::Update()
 			// 攻撃が命中した場合
 			if (isHit) 
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(shieldEnemy->GetPosition());
+				// 剣による被弾状態を記録
+				shieldEnemy->SetHitBySword(true);
 
-				// 敵を倒す
-				shieldEnemy->SetDead();
+				// 敵にダメージを与える
+				shieldEnemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (shieldEnemy->IsDead())
+				{
+					SpawnDeathParticles(shieldEnemy->GetPosition());
+				}
 			}
 		}
 
 		// 剣の通常攻撃と魔法型の敵の当たり判定
 		for (MagicEnemy* magicEnemy : magicEnemies_)
 		{
-			if (magicEnemy->IsDead())
+			if (magicEnemy->IsDead() || magicEnemy->IsHitBySword()) 
 			{
 				continue;
 			}
@@ -2388,10 +2639,19 @@ void GameScene::Update()
 			}
 
 			// 命中した場合
-			if (isHit) 
+			if (isHit)
 			{
-				SpawnDeathParticles(magicEnemy->GetPosition());
-				magicEnemy->SetDead();
+				// 剣による被弾状態を記録
+				magicEnemy->SetHitBySword(true);
+
+				// 敵にダメージを与える
+				magicEnemy->OnDamage(kSwordDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (magicEnemy->IsDead())
+				{
+					SpawnDeathParticles(magicEnemy->GetPosition());
+				}
 			}
 		}
 	}
@@ -2436,19 +2696,21 @@ void GameScene::Update()
 			float radius = bullet->GetRadius() + enemy->GetRadius();
 
 			// 円同士が重なっているか判定
-			if (distanceSquared <= radius * radius) 
+			if (distanceSquared <= radius * radius)
 			{
-
 				// 弾を消滅させる
 				bullet->SetDead();
 
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(enemy->GetPosition());
+				// 敵にダメージを与える
+				enemy->OnDamage(kCrossbowDamage);
 
-				// 敵を倒す
-				enemy->SetDead();
+				// 撃破した場合のみパーティクルを生成
+				if (enemy->IsDead())
+				{
+					SpawnDeathParticles(enemy->GetPosition());
+				}
 
-			    // この弾の判定を終了
+				// この弾の判定を終了
 				break;
 			}
 		}
@@ -2482,16 +2744,19 @@ void GameScene::Update()
 			const float radius = bullet->GetRadius() + arrowEnemy->GetRadius();
 
 			// 円同士が重なっていたら命中
-			if (distanceSquared <= radius * radius) 
+			if (distanceSquared <= radius * radius)
 			{
 				// 弾を消滅させる
 				bullet->SetDead();
 
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(arrowEnemy->GetPosition());
+				// 遠距離型の敵にダメージを与える
+				arrowEnemy->OnDamage(kCrossbowDamage);
 
-				// 遠距離型の敵を倒す
-				arrowEnemy->SetDead();
+				// 撃破した場合のみパーティクルを生成
+				if (arrowEnemy->IsDead())
+				{
+					SpawnDeathParticles(arrowEnemy->GetPosition());
+				}
 
 				// この弾の判定を終了
 				break;
@@ -2578,15 +2843,19 @@ void GameScene::Update()
 			// 円同士が重なっていたら命中
 			if (distanceSquared <= radius * radius)
 			{
-				// 敵撃破パーティクルを生成
-				SpawnDeathParticles(shieldEnemy->GetPosition());
-
-				// 敵を倒す
-				shieldEnemy->SetDead();
-
 				// 弾を消滅させる
 				bullet->SetDead();
 
+				// 高速・突進型の敵にダメージを与える
+				shieldEnemy->OnDamage(kCrossbowDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (shieldEnemy->IsDead()) 
+				{
+					SpawnDeathParticles(shieldEnemy->GetPosition());
+				}
+
+				// この弾の判定を終了
 				break;
 			}
 		}
@@ -2622,15 +2891,19 @@ void GameScene::Update()
 			// 命中判定
 			if (distanceSquared <= radius * radius)
 			{
-				// 撃破パーティクルを生成
-				SpawnDeathParticles(magicEnemy->GetPosition());
-
-				// 敵を撃破
-				magicEnemy->SetDead();
-
 				// 弾を消滅させる
 				bullet->SetDead();
 
+				// 魔法型の敵にダメージを与える
+				magicEnemy->OnDamage(kCrossbowDamage);
+
+				// 撃破した場合のみパーティクルを生成
+				if (magicEnemy->IsDead()) 
+				{
+					SpawnDeathParticles(magicEnemy->GetPosition());
+				}
+
+				// この弾の判定を終了
 				break;
 			}
 		}
@@ -3080,8 +3353,14 @@ void GameScene::SpawnShieldShockwave(const Vector3& position)
 		// 衝撃波の範囲内にいる場合
 		if (distanceSquared <= radius * radius) 
 		{
-			SpawnDeathParticles(enemy->GetPosition());
-			enemy->SetDead();
+			// 衝撃波によるダメージを与える
+			enemy->OnDamage(kShieldShockwaveDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (enemy->IsDead())
+			{
+				SpawnDeathParticles(enemy->GetPosition());
+			}
 		}
 	}
 
@@ -3107,8 +3386,14 @@ void GameScene::SpawnShieldShockwave(const Vector3& position)
 		// 衝撃波の範囲内にいる場合
 		if (distanceSquared <= radius * radius) 
 		{
-			SpawnDeathParticles(arrowEnemy->GetPosition());
-			arrowEnemy->SetDead();
+			// 衝撃波によるダメージを与える
+			arrowEnemy->OnDamage(kShieldShockwaveDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (arrowEnemy->IsDead()) 
+			{
+				SpawnDeathParticles(arrowEnemy->GetPosition());
+			}
 		}
 	}
 
@@ -3172,11 +3457,14 @@ void GameScene::SpawnShieldShockwave(const Vector3& position)
 		// 衝撃波の範囲内にいる場合
 		if (distanceSquared <= radius * radius) 
 		{
-			// 敵撃破パーティクルを生成
-			SpawnDeathParticles(shieldEnemy->GetPosition());
+			// 衝撃波によるダメージを与える
+			shieldEnemy->OnDamage(kShieldShockwaveDamage);
 
-			// 敵を倒す
-			shieldEnemy->SetDead();
+			// 撃破した場合のみパーティクルを生成
+			if (shieldEnemy->IsDead()) 
+			{
+				SpawnDeathParticles(shieldEnemy->GetPosition());
+			}
 		}
 	}
 
@@ -3200,8 +3488,14 @@ void GameScene::SpawnShieldShockwave(const Vector3& position)
 
 		if (distanceSquared <= radius * radius)
 		{
-			SpawnDeathParticles(magicEnemy->GetPosition());
-			magicEnemy->SetDead();
+			// 衝撃波によるダメージを与える
+			magicEnemy->OnDamage(kShieldShockwaveDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (magicEnemy->IsDead()) 
+			{
+				SpawnDeathParticles(magicEnemy->GetPosition());
+			}
 		}
 	}
 }
@@ -3339,6 +3633,12 @@ void GameScene::Retry()
 
 	// ボスの出現タイマーをリセット
 	bossEnemySpawnTimer_ = 0;
+
+	// ボスの累計出現回数をリセット
+	bossSpawnCount_ = 0;
+
+	// 敵の累計HP増加量をリセット
+	enemyHPBonus_ = 0;
 
 	// プレイヤーの接触フラグをリセット
 	isPlayerColliding_ = false;
@@ -4013,30 +4313,48 @@ void GameScene::CheckSwordStepCollision(const Vector3& startPosition, const Vect
 	// 通常型の敵との当たり判定
 	for (Enemy* enemy : enemies_) 
 	{
-		if (enemy->IsDead())
+		// 撃破済み・被弾済みの敵は判定しない
+		if (enemy->IsDead() || enemy->IsHitBySword())
 		{
 			continue;
 		}
 
 		if (isHit(enemy->GetPosition(), enemy->GetRadius()))
 		{
-			SpawnDeathParticles(enemy->GetPosition());
-			enemy->SetDead();
+			// 被弾フラグを設定
+			enemy->SetHitBySword(true);
+
+			// ダメージを与える
+			enemy->OnDamage(kSwordDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (enemy->IsDead())
+			{
+				SpawnDeathParticles(enemy->GetPosition());
+			}
 		}
 	}
 
 	// 遠距離型の敵との当たり判定
 	for (ArrowEnemy* arrowEnemy : arrowEnemies_)
 	{
-		if (arrowEnemy->IsDead())
+		// 撃破済み・被弾済みの敵は判定しない
+		if (arrowEnemy->IsDead() || arrowEnemy->IsHitBySword()) 
 		{
 			continue;
 		}
 
+		// 踏み込み攻撃の範囲内にいる場合
 		if (isHit(arrowEnemy->GetPosition(), arrowEnemy->GetRadius()))
 		{
-			SpawnDeathParticles(arrowEnemy->GetPosition());
-			arrowEnemy->SetDead();
+			arrowEnemy->SetHitBySword(true);
+			arrowEnemy->OnDamage(kSwordDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (arrowEnemy->IsDead())
+			{
+				SpawnDeathParticles(arrowEnemy->GetPosition());
+			}
 		}
 	}
 
@@ -4066,37 +4384,49 @@ void GameScene::CheckSwordStepCollision(const Vector3& startPosition, const Vect
 	}
 
 	// 踏み込み攻撃と高速・突進型の敵との当たり判定
-	for (ShieldEnemy* shieldEnemy : shieldEnemies_) 
+	// 高速・突進型の敵との当たり判定
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_)
 	{
-		// 倒された敵は判定しない
-		if (shieldEnemy->IsDead()) 
+		// 撃破済み・被弾済みの敵は判定しない
+		if (shieldEnemy->IsDead() || shieldEnemy->IsHitBySword()) 
 		{
 			continue;
 		}
 
-		// 踏み込み攻撃の範囲内にいるか判定
+		// 踏み込み攻撃の範囲内にいる場合
 		if (isHit(shieldEnemy->GetPosition(), shieldEnemy->GetRadius()))
 		{
-			// 敵撃破パーティクルを生成
-			SpawnDeathParticles(shieldEnemy->GetPosition());
+			shieldEnemy->SetHitBySword(true);
+			shieldEnemy->OnDamage(kSwordDamage);
 
-			// 敵を倒す
-			shieldEnemy->SetDead();
+			// 撃破した場合のみパーティクルを生成
+			if (shieldEnemy->IsDead()) 
+			{
+				SpawnDeathParticles(shieldEnemy->GetPosition());
+			}
 		}
 	}
 
 	// 剣の踏み込みと魔法型の敵の当たり判定
 	for (MagicEnemy* magicEnemy : magicEnemies_) 
 	{
-		if (magicEnemy->IsDead()) 
+		// 撃破済み・被弾済みの敵は判定しない
+		if (magicEnemy->IsDead() || magicEnemy->IsHitBySword())
 		{
 			continue;
 		}
 
+		// 踏み込み攻撃の範囲内にいる場合
 		if (isHit(magicEnemy->GetPosition(), magicEnemy->GetRadius()))
 		{
-			SpawnDeathParticles(magicEnemy->GetPosition());
-			magicEnemy->SetDead();
+			magicEnemy->SetHitBySword(true);
+			magicEnemy->OnDamage(kSwordDamage);
+
+			// 撃破した場合のみパーティクルを生成
+			if (magicEnemy->IsDead())
+			{
+				SpawnDeathParticles(magicEnemy->GetPosition());
+			}
 		}
 	}
 }
@@ -4612,4 +4942,44 @@ void GameScene::SaveHighScore()
 }
 
 // ゲームオーバー状態か取得
-bool GameScene::IsGameOver() const { return player_->GetHP() <= 0; }
+bool GameScene::IsGameOver() const 
+{ 
+	return player_->GetHP() <= 0; 
+}
+
+// 出現済みの全種類の敵のHPを増加させる
+void GameScene::IncreaseAllEnemyHP() 
+{
+	// 累計HP増加量を増やす
+	++enemyHPBonus_;
+
+	// 通常型
+	for (Enemy* enemy : enemies_) 
+	{
+		enemy->AddHP(1);
+	}
+
+	// 遠距離型
+	for (ArrowEnemy* arrowEnemy : arrowEnemies_)
+	{
+		arrowEnemy->AddHP(1);
+	}
+
+	// 高速・突進型
+	for (ShieldEnemy* shieldEnemy : shieldEnemies_)
+	{
+		shieldEnemy->AddHP(1);
+	}
+
+	// 魔法型
+	for (MagicEnemy* magicEnemy : magicEnemies_)
+	{
+		magicEnemy->AddHP(1);
+	}
+
+	// ボス
+	for (BossEnemy* bossEnemy : bossEnemies_)
+	{
+		bossEnemy->AddHP(1);
+	}
+}

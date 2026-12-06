@@ -38,8 +38,11 @@ void BossEnemy::Initialize(Model* model, Model* crossbowModel, const Vector3& po
 	// クロスボウの大きさ
 	crossbowWorldTransform_.scale_ = {1.0f, 1.0f, 1.0f};
 
-	// HPを初期化
-	hp_ = kMaxHP;
+	// 最大HPを初期化
+	maxHP_ = kInitialHP;
+
+	// 現在のHPを初期化
+	hp_ = maxHP_;
 
 	// 攻撃タイマーを初期化
 	attackTimer_ = 0;
@@ -131,6 +134,22 @@ void BossEnemy::OnDamage(int damage)
 		hp_ = 0;
 		isDead_ = true;
 	}
+}
+
+// HPを増加させる
+void BossEnemy::AddHP(int amount)
+{
+	// 死亡済み、または無効な増加量の場合
+	if (isDead_ || amount <= 0)
+	{
+		return;
+	}
+
+	// 最大HPを増加させる
+	maxHP_ += amount;
+
+	// 現在のHPを増加させる
+	hp_ += amount;
 }
 
 // 描画

@@ -22,6 +22,9 @@ public:
 	// ダメージを受ける
 	void OnDamage(int damage);
 
+	// HPを増加させる
+	void AddHP(int amount);
+
 	// 今回の剣攻撃で被弾したか
 	bool IsHitBySword() const { return isHitBySword_; }
 
@@ -51,7 +54,7 @@ public:
 	int GetHP() const { return hp_; }
 
 	// 最大HPを取得
-	int GetMaxHP() const { return kMaxHP; }
+	int GetMaxHP() const { return maxHP_; }
 
 	// 死亡判定
 	bool IsDead() const { return isDead_; }
@@ -99,11 +102,14 @@ private:
 	// 当たり判定半径
 	static constexpr float kRadius = 1.5f;
 
-	// 最大HP
-	static constexpr int kMaxHP = 10;
+	// 初期HP
+	static constexpr int kInitialHP = 10;
+
+	// 現在の最大HP
+	int maxHP_ = kInitialHP;
 
 	// 現在のHP
-	int hp_ = kMaxHP;
+	int hp_ = kInitialHP;
 
 	// 攻撃間隔（3秒）
 	static constexpr int kAttackInterval = 180;

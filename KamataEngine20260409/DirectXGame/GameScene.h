@@ -249,7 +249,7 @@ private:
 	// 遠距離型の敵の出現タイマー
 	int arrowEnemySpawnTimer_ = 0;
 
-	// ボスの出現間隔（180秒）
+	// ボスの出現間隔（90秒）
 	static constexpr int kBossEnemySpawnInterval = 90 * 60;
 
 	// ボスの出現距離
@@ -257,6 +257,15 @@ private:
 
 	// ボスの出現タイマー
 	int bossEnemySpawnTimer_ = 0;
+
+	// ボスの累計出現回数
+	int bossSpawnCount_ = 0;
+
+	// 敵の累計HP増加量
+	int enemyHPBonus_ = 0;
+
+	// 出現済みの全種類の敵のHPを増加させる
+	void IncreaseAllEnemyHP();
 
 	// 高速・突進型の敵の初期出現間隔（15秒）
 	static constexpr int kShieldEnemySpawnInterval = 900;
@@ -416,6 +425,9 @@ private:
 
 	// 敵撃破SEのハンドル
 	uint32_t enemyDefeatSEHandle_ = 0;
+
+	// 回復アイテム取得SEのハンドル
+	uint32_t healSEHandle_ = 0;
 
 	// 現在選択している武器
 	WeaponType currentWeapon_ = WeaponType::kCrossbow;

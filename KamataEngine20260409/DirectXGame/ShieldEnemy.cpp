@@ -19,6 +19,9 @@ void ShieldEnemy::Initialize(Model* model, const Vector3& position)
 	// 通常色を設定
 	objectColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
 
+	// 被弾時の点滅タイマーを初期化
+	damageFlashTimer_ = 0;
+
 	// 初期位置を設定
 	worldTransform_.translation_ = position;
 
@@ -27,6 +30,15 @@ void ShieldEnemy::Initialize(Model* model, const Vector3& position)
 
 	// 初期回転を設定
 	worldTransform_.rotation_ = {0.0f, 0.0f, 0.0f};
+
+	// HPを初期化
+	hp_ = kInitialHP;
+
+	// 剣による被弾フラグを初期化
+	isHitBySword_ = false;
+
+	// 盾による被弾フラグを初期化
+	ResetShieldHitFlags();
 
 	// 消滅フラグを初期化
 	isDead_ = false;
@@ -48,9 +60,15 @@ void ShieldEnemy::Initialize(Model* model, const Vector3& position)
 void ShieldEnemy::Update(const Vector3& playerPosition) 
 {
 	// 倒された敵は更新しない
-	if (isDead_) 
+	if (isDead_)
 	{
 		return;
+	}
+
+	// 被弾時の点滅タイマーを更新
+	if (damageFlashTimer_ > 0)
+	{
+		--damageFlashTimer_;
 	}
 
 	// プレイヤーへの方向を計算
@@ -155,15 +173,32 @@ void ShieldEnemy::Draw(const Camera& camera)
 	// 倒されていない敵だけ描画
 	if (!isDead_ && model_) 
 	{
+		// 被弾時の点滅を判定
+		const bool isDamageFlash = damageFlashTimer_ > 0 && ((kDamageFlashDuration - damageFlashTimer_) / kDamageFlashInterval) % 2 == 0;
+
 		// 予備動作中の点滅を判定
 		const bool isChargeFlash = behavior_ == ShieldEnemyBehavior::kChargeReady && (behaviorTimer_ / kChargeFlashInterval) % 2 == 0;
 
-		// 予備動作中は黄色に点滅
-		if (isChargeFlash)
+		// 被弾時の点滅を優先
+		if (damageFlashTimer_ > 0) 
 		{
+			if (isDamageFlash) 
+			{
+				// 被弾時の描画色
+				objectColor_.SetColor({0.2f, 0.2f, 0.2f, 1.0f});
+			}
+			else
+			{
+				// 通常色に戻す
+				objectColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
+			}
+		}
+		else if (isChargeFlash)
+		{
+			// 突進予備動作時の描画色
 			objectColor_.SetColor({0.2f, 0.2f, 0.2f, 1.0f});
 		}
-		else 
+		else
 		{
 			// 通常色に戻す
 			objectColor_.SetColor({1.0f, 1.0f, 1.0f, 1.0f});
@@ -182,4 +217,40 @@ void ShieldEnemy::UpdateWorldTransform()
 
 	// GPUへ転送
 	worldTransform_.TransferMatrix();
+}
+
+// ダメージを受ける
+void ShieldEnemy::OnDamage(int damage) 
+{
+	// 倒されている場合や無効なダメージは処理しない
+	if (isDead_ || damage <= 0) 
+	{
+		return;
+	}
+
+	// HPを減らす
+	hp_ -= damage;
+
+	// 被弾時の点滅を開始
+	damageFlashTimer_ = kDamageFlashDuration;
+
+	// HPが0以下になったら敵を倒す
+	if (hp_ <= 0)
+	{
+		hp_ = 0;
+		isDead_ = true;
+	}
+}
+
+// HPを増加させる
+void ShieldEnemy::AddHP(int amount)
+{
+	// 倒されている敵のHPは増加させない
+	if (isDead_ || amount <= 0) 
+	{
+		return;
+	}
+
+	// HPを増加させる
+	hp_ += amount;
 }
